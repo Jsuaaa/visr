@@ -1,5 +1,5 @@
-//! The design system: file icons, icons, menus, motion, text input and layout tokens, and the
-//! shared components moving out of app.
+//! The design system: file icons, icons, menus, motion, text input, tooltips and layout tokens,
+//! and the shared components moving out of app.
 
 pub mod colors;
 mod edit;
@@ -10,3 +10,4 @@ pub mod menu;
 pub mod motion;
 pub mod text_field;
 pub mod tokens;
+pub mod tooltip;

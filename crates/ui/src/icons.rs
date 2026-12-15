@@ -15,6 +15,8 @@ pub const ICON_RESTORE: &str = "\u{f0615}";
 /// Each with the size that makes it look as big as the others: the glyphs fill their boxes
 /// differently.
 pub const ICON_FOLDER: (&str, f32) = ("\u{ea83}", 19.0);
+/// The type hierarchy glyph (`cod-type_hierarchy`): a node with branches, for the graph view.
+pub const ICON_GRAPH: (&str, f32) = ("\u{ebb9}", 18.0);
 pub const ICON_SOURCE_CONTROL: (&str, f32) = ("\u{ea68}", 15.0);
 pub const ICON_ELLIPSIS: (&str, f32) = ("\u{ea7c}", 19.0);
 pub const ICON_FOLDER_OPENED: (&str, f32) = ("\u{eaf7}", 20.0);
