@@ -1,6 +1,7 @@
 //! Tests for the folder graph.
 
 use super::*;
+use crate::layout::Axis;
 use crate::layout::testing::{core, folder, id, layout_with, top};
 use crate::sidebar::sidebar_items;
 use hc_proto::types::{Status, StatusState, TerminalState};
@@ -199,4 +200,42 @@ fn selection_stays_or_falls_back() {
   assert_eq!(graph.pick(["t9", "t3"]), Some("t1".to_string()));
   let empty = folder_graph(&items, id(2), &terminals).expect("folder 2 exists");
   assert_eq!(empty.pick(["t1"]), None);
+}
+
+fn status(title: &str, msg: &str) -> Option<Status> {
+  Some(Status {
+    state: StatusState::Working,
+    title: title.into(),
+    msg: msg.into(),
+    progress: None,
+  })
+}
+
+#[test]
+fn a_node_reads_like_its_own_row() {
+  let mut terminals = core(&["t1", "t2", "t3"]);
+  terminal(&mut terminals, "t2").title = "claude".into();
+  let mut layout = layout_with(&[], vec![top("t1")]);
+  layout.names.insert("t1".into(), "api".into());
+  layout.new_tab("t2");
+  layout.split(Axis::Horizontal, "t3");
+  layout.tabs[0].name = Some("pair".into());
+  let items = sidebar_items(&layout, &terminals);
+  let label = |address| node_label(&layout, &terminals, &items, address);
+  assert_eq!(label("t1"), "api");
+  assert_eq!(label("t2"), "claude");
+  assert_eq!(label("t9"), "t9");
+}
+
+#[test]
+fn activity_prefers_the_title_then_the_message() {
+  let mut terminals = core(&["t1", "t2", "t3", "t4"]);
+  terminal(&mut terminals, "t1").status = status("Editing x.rs", "m");
+  terminal(&mut terminals, "t2").status = status("", "Waiting");
+  terminal(&mut terminals, "t3").status = status("", "");
+  let activity_of = |address| activity(terminals.get(address).expect("the fixture has it"));
+  assert_eq!(activity_of("t1"), Some("Editing x.rs"));
+  assert_eq!(activity_of("t2"), Some("Waiting"));
+  assert_eq!(activity_of("t3"), None);
+  assert_eq!(activity_of("t4"), None);
 }

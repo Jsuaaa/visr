@@ -193,6 +193,18 @@ pub fn indicator(terminal: &Terminal) -> Indicator {
   }
 }
 
+/// The word that says a status without color, the second cue next to its dot. `None` for a quiet
+/// terminal, which has nothing to say.
+pub fn indicator_word(indicator: Indicator) -> Option<&'static str> {
+  match indicator {
+    Indicator::Quiet => None,
+    Indicator::Working => Some("Working"),
+    Indicator::NeedsYou => Some("Needs you"),
+    Indicator::Done => Some("Done"),
+    Indicator::Finished => Some("Ended"),
+  }
+}
+
 /// The dot for a group of terminals: the one that needs a person most.
 pub fn most_urgent(indicators: impl IntoIterator<Item = Indicator>) -> Indicator {
   let urgency = |indicator: &Indicator| match indicator {
@@ -285,6 +297,15 @@ mod tests {
       Indicator::Finished
     );
     assert_eq!(urgent(&[]), Indicator::Quiet);
+  }
+
+  #[test]
+  fn every_status_but_quiet_has_a_word() {
+    assert_eq!(indicator_word(Indicator::Working), Some("Working"));
+    assert_eq!(indicator_word(Indicator::NeedsYou), Some("Needs you"));
+    assert_eq!(indicator_word(Indicator::Done), Some("Done"));
+    assert_eq!(indicator_word(Indicator::Finished), Some("Ended"));
+    assert_eq!(indicator_word(Indicator::Quiet), None);
   }
 
   #[test]

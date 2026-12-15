@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use hc_proto::types::TerminalState;
+use hc_proto::types::{Terminal, TerminalState};
 
-use crate::Terminals;
-use crate::layout::FolderId;
-use crate::sidebar::{SidebarItem, folder_of};
+use crate::layout::{FolderId, Layout};
+use crate::sidebar::{SidebarItem, find_row, folder_of};
+use crate::{Terminals, display_name, entry_label};
 
 /// A line from a session to a subagent it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +159,30 @@ impl Graph {
   fn row(&self, row: usize) -> &[String] {
     self.rows.get(row).unwrap_or(&self.unconnected)
   }
+}
+
+/// What a node is called: what its sidebar row reads when the row holds only this terminal, else
+/// the terminal's own name, and the address when the core doesn't know it.
+pub fn node_label(
+  layout: &Layout,
+  terminals: &Terminals,
+  items: &[SidebarItem],
+  address: &str,
+) -> String {
+  match find_row(items, address) {
+    Some(entry) if entry.terminals().len() == 1 => entry_label(layout, terminals, entry),
+    _ => terminals
+      .get(address)
+      .map_or_else(|| address.to_string(), display_name),
+  }
+}
+
+/// What a session says it is doing: the title of its status, else its message.
+pub fn activity(terminal: &Terminal) -> Option<&str> {
+  let status = terminal.status.as_ref()?;
+  [status.title.as_str(), status.msg.as_str()]
+    .into_iter()
+    .find(|text| !text.is_empty())
 }
 
 /// Visits `address`, then the live subagents it started, by address, each once. A subagent filed
