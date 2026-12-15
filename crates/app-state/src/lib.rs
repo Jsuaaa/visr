@@ -1,5 +1,6 @@
 //! What the app knows about the core's terminals, kept current from `events.subscribe`.
 
+pub mod graph;
 pub mod layout;
 pub mod sidebar;
 
