@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- See a folder's sessions, and the subagents they start, as a graph that shows what each one is
+  doing, and open any of them from there
+- Open or close the active folder's graph with Cmd+G / Ctrl+Shift+G
+
 ## [0.2.0] - 2026-11-26
 
 ### Added

@@ -4,6 +4,7 @@
 use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 
 use crate::colors::Colors;
+use crate::tokens::MENU_MAX_WIDTH;
 
 /// The tooltip's text size, smaller than the rows it explains.
 const TOOLTIP_TEXT_SIZE: f32 = 12.0;
@@ -17,7 +18,9 @@ struct Tooltip {
 impl Render for Tooltip {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let colors = Colors::active(cx);
+    // As wide as a menu at most, so a long text wraps instead of running across the window.
     div()
+      .max_w(px(MENU_MAX_WIDTH))
       .flex()
       .items_center()
       .gap_2()
@@ -27,15 +30,16 @@ impl Render for Tooltip {
       .border_1()
       .border_color(colors.border)
       .bg(colors.surface_raised)
+      .shadow_lg()
       .text_size(px(TOOLTIP_TEXT_SIZE))
       .text_color(colors.text)
       .child(self.text.clone())
-      .children(
-        self
-          .shortcut
-          .clone()
-          .map(|shortcut| div().text_color(colors.text_muted).child(shortcut)),
-      )
+      .children(self.shortcut.clone().map(|shortcut| {
+        div()
+          .flex_none()
+          .text_color(colors.text_muted)
+          .child(shortcut)
+      }))
   }
 }
 

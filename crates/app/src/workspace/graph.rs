@@ -1,7 +1,7 @@
 //! A folder's sessions drawn as a graph in place of the panes.
 
-use app_state::graph::{Graph, Spot, folder_graph, node_label};
-use app_state::indicator;
+use app_state::graph::{Graph, Spot, Toward, activity, folder_graph, node_label};
+use app_state::{indicator, indicator_word};
 use ui::icons::ICON_GRAPH;
 use ui::tokens::MIN_HIT_HEIGHT;
 use ui::tooltip::tooltip;
@@ -139,6 +139,63 @@ impl Workspace {
       .chain(self.layout.focused());
     view.selected = fresh.pick(wanted);
     *graph = fresh;
+  }
+
+  /// Shows `address` in its pane and closes the graph. Does nothing while the graph fades out.
+  pub(super) fn open_from_graph(
+    &mut self,
+    address: &str,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if !self.graph_open() {
+      return;
+    }
+    self.layout.show(address);
+    self.close_graph();
+    self.changed(window, cx);
+  }
+
+  /// The graph's own keys: Esc closes it, the arrows move the selection and Enter opens the
+  /// selected session. Says whether `key` was one of them.
+  // ponytail: the selected node isn't scrolled into view; `ScrollHandle` can do it if folders
+  // outgrow the area.
+  pub(super) fn graph_key(
+    &mut self,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> bool {
+    let toward = match key {
+      "escape" => {
+        self.close_graph();
+        self.changed(window, cx);
+        return true;
+      }
+      "enter" => {
+        let selected = self.graph.as_ref().and_then(|view| view.selected.clone());
+        if let Some(selected) = selected {
+          self.open_from_graph(&selected, window, cx);
+        }
+        return true;
+      }
+      "up" => Toward::Up,
+      "down" => Toward::Down,
+      "left" => Toward::Left,
+      "right" => Toward::Right,
+      _ => return false,
+    };
+    let Some(view) = self.graph.as_mut() else {
+      return true;
+    };
+    let (Some((_, graph)), Some(from)) = (&view.folder, view.selected.as_deref()) else {
+      return true;
+    };
+    if let Some(next) = graph.step(from, toward) {
+      view.selected = Some(next.to_string());
+      cx.notify();
+    }
+    true
   }
 
   pub(super) fn render_graph(
@@ -284,7 +341,12 @@ impl Workspace {
   }
 
   /// The graph at its full size: the lines under the nodes.
-  fn graph_canvas(&self, graph: &Graph, items: &[SidebarItem], cx: &App) -> AnyElement {
+  fn graph_canvas(
+    &self,
+    graph: &Graph,
+    items: &[SidebarItem],
+    cx: &mut Context<Self>,
+  ) -> AnyElement {
     let colors = Colors::active(cx);
     let origin_of = |address: &str| graph.spot(address).map(|spot| node_origin(graph, spot));
     let ends: Vec<(Point<Pixels>, Point<Pixels>)> = graph
@@ -320,12 +382,56 @@ impl Workspace {
     .top_0()
     .left_0()
     .size_full();
+    let selected = self
+      .graph
+      .as_ref()
+      .and_then(|view| view.selected.as_deref());
     let nodes = graph.nodes().filter_map(|address| {
       let at = origin_of(address)?;
-      let dot = self
-        .terminals
-        .get(address)
-        .map(|terminal| indicator_color(indicator(terminal), colors));
+      let terminal = self.terminals.get(address);
+      let state = terminal.map(indicator);
+      let needs_you = state == Some(Indicator::NeedsYou);
+      let is_selected = selected == Some(address);
+      // Plain shells and finished sessions are quieter, as the sidebar dims finished rows.
+      let quiet = terminal
+        .is_none_or(|terminal| terminal.status.is_none() || state == Some(Indicator::Finished));
+      let word = state.and_then(indicator_word).map(|word| {
+        let color = if needs_you {
+          colors.status_blocked
+        } else {
+          colors.text_muted
+        };
+        div().flex_none().text_color(color).child(word)
+      });
+      let doing = terminal.and_then(activity);
+      let border = if needs_you {
+        colors.status_blocked
+      } else if is_selected {
+        colors.border_focused
+      } else {
+        colors.border
+      };
+      let owned = address.to_string();
+      let first_line = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+          div()
+            .size(px(6.0))
+            .flex_none()
+            .rounded_full()
+            .when_some(state, |slot, state| slot.bg(indicator_color(state, colors))),
+        )
+        .child(
+          div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .when(quiet, |name| name.text_color(colors.text_muted))
+            .child(node_label(&self.layout, &self.terminals, items, address)),
+        )
+        .children(word);
       let card = div()
         .id(SharedString::from(format!("graph-node-{address}")))
         .absolute()
@@ -335,25 +441,34 @@ impl Workspace {
         .h(px(NODE_HEIGHT))
         .px_3()
         .flex()
-        .items_center()
-        .gap_2()
+        .flex_col()
+        .justify_center()
         .rounded_md()
         .border_1()
-        .border_color(colors.border)
-        .bg(colors.surface_raised)
-        .child(
+        .border_color(border)
+        .bg(if is_selected {
+          colors.surface_active
+        } else {
+          colors.surface_raised
+        })
+        .cursor_pointer()
+        .hover(|card| card.bg(colors.surface_raised_hover))
+        .active(|card| card.bg(colors.surface_active))
+        .child(first_line)
+        .children(doing.map(|doing| {
           div()
-            .size(px(6.0))
-            .flex_none()
-            .rounded_full()
-            .when_some(dot, |slot, dot| slot.bg(dot)),
-        )
-        .child(div().flex_1().min_w_0().truncate().child(node_label(
-          &self.layout,
-          &self.terminals,
-          items,
-          address,
-        )));
+            .truncate()
+            .text_color(colors.text_muted)
+            .child(doing.to_string())
+        }))
+        // GPUI can't tell whether the line was cut, so the full text is always one hover away.
+        .when_some(doing, |card, doing| {
+          card.tooltip(tooltip(doing.to_string(), None))
+        })
+        .on_click(cx.listener(move |workspace, _, window, cx| {
+          cx.stop_propagation();
+          workspace.open_from_graph(&owned, window, cx);
+        }));
       Some(card)
     });
     let size = graph_size(graph);

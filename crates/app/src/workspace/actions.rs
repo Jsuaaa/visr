@@ -247,9 +247,10 @@ impl Workspace {
       return;
     }
     let keystroke = &event.keystroke;
-    if self.graph_open() && keystroke.key == "escape" && !keystroke.modifiers.modified() {
-      self.close_graph();
-      self.changed(window, cx);
+    if self.graph_open()
+      && !keystroke.modifiers.modified()
+      && self.graph_key(&keystroke.key, window, cx)
+    {
       cx.stop_propagation();
     }
   }
