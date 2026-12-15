@@ -450,7 +450,8 @@ impl Workspace {
     cx.notify();
   }
 
-  /// After any layout change: redraw the open graph, save it, match the panes to the active tab, focus the right one.
+  /// After any layout change: refresh the open graph, save the layout, match the panes to the
+  /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.refresh_graph();
     self.sync_panes(window, cx);

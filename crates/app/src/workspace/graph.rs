@@ -40,13 +40,15 @@ pub(super) struct GraphView {
 pub(super) enum GraphEffect {
   /// It would act on a pane the person can't see, so it only closes the graph.
   CloseGraphOnly,
-  /// It brings a pane into sight, so the graph closes and it runs.
+  /// Its result shows in the panes, so the graph closes and it runs.
   CloseGraphFirst,
   /// It has nothing to act on.
   Ignored,
+  /// It doesn't touch the panes, so it runs as usual.
   Unaffected,
 }
 
+/// How `action` behaves while the graph covers the panes.
 pub(super) fn graph_effect(action: Action) -> GraphEffect {
   match action {
     Action::ClosePane | Action::CloseTab => GraphEffect::CloseGraphOnly,
@@ -72,6 +74,7 @@ pub(super) fn graph_effect(action: Action) -> GraphEffect {
 }
 
 impl Workspace {
+  /// Whether the graph is open, not just still fading out.
   pub(super) fn graph_open(&self) -> bool {
     self.graph.as_ref().is_some_and(|view| view.open)
   }
