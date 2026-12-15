@@ -72,8 +72,10 @@ impl Workspace {
         None => self.layout.stop_showing(address),
       }
     }
-    // A row or folder being renamed keeps the keyboard until it is done.
+    // A row or folder being renamed keeps the keyboard until it is done, and the graph keeps it
+    // while it hides the panes.
     if self.renaming.is_none()
+      && !self.graph_open()
       && let Some(focused) = self.layout.focused()
       && let Some(pane) = self.panes.get(focused)
     {
@@ -161,9 +163,11 @@ impl Workspace {
     if self.layout != before {
       self.changed(window, cx);
     } else if reattach {
+      self.refresh_graph();
       self.sync_panes(window, cx);
       cx.notify();
     } else {
+      self.refresh_graph();
       cx.notify();
     }
   }

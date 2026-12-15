@@ -11,6 +11,8 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) {
     if self.open_tab(Vec::new(), cwd, cx) {
+      // The toolbar's new tab comes this way: it would open hidden behind the graph.
+      self.close_graph();
       self.changed(window, cx);
     }
   }
@@ -81,6 +83,19 @@ impl Workspace {
   }
 
   pub(super) fn run_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    // The panes are hidden behind the graph: nothing may act on one the person can't see.
+    if self.graph_open() {
+      match graph_effect(action) {
+        GraphEffect::CloseGraphOnly => {
+          self.close_graph();
+          self.changed(window, cx);
+          return;
+        }
+        GraphEffect::CloseGraphFirst => self.close_graph(),
+        GraphEffect::Ignored => return,
+        GraphEffect::Unaffected => {}
+      }
+    }
     match action {
       Action::Copy => {
         if let Some(view) = self.focused_view() {
@@ -153,6 +168,7 @@ impl Workspace {
       Action::FocusPrev => self.layout.focus_prev(),
       Action::SelectTab(index) => self.layout.select_tab(index),
       Action::ToggleSidebar => self.toggle_sidebar(),
+      Action::ToggleGraph => self.toggle_graph(window, cx),
       Action::ZoomPane => {
         if let Some(focused) = self.layout.focused().map(str::to_string) {
           self.toggle_zoom(&focused, window, cx);
@@ -228,6 +244,13 @@ impl Workspace {
     if let Some(action) = self.config.keys.action(&input::key_press(&event.keystroke)) {
       cx.stop_propagation();
       self.run_action(action, window, cx);
+      return;
+    }
+    let keystroke = &event.keystroke;
+    if self.graph_open() && keystroke.key == "escape" && !keystroke.modifiers.modified() {
+      self.close_graph();
+      self.changed(window, cx);
+      cx.stop_propagation();
     }
   }
 

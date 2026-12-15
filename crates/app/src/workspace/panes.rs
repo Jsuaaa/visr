@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// A pane header button's size; the graph's header buttons match it.
+pub(super) const PANE_BUTTON: f32 = 22.0;
+/// A pane header title's text size; the graph's header matches it.
+pub(super) const PANE_TITLE_SIZE: f32 = 13.0;
+
 pub(super) fn path_id(prefix: &str, path: &[Branch]) -> SharedString {
   let steps: String = path
     .iter()
@@ -25,7 +30,7 @@ fn measure(on_bounds: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement
 /// A header's left padding. The top left one makes room, as the sidebar goes, for what is fixed
 /// at the window's corner (the traffic lights on macOS, and the sidebar toggle): its title starts
 /// a gap past the toggle.
-fn header_left(top_left: bool, hidden: f32) -> f32 {
+pub(super) fn header_left(top_left: bool, hidden: f32) -> f32 {
   let room = if top_left {
     TOGGLE_LEFT + TITLEBAR_BUTTON + TOGGLE_GAP - PANE_EDGE - HEADER_PADDING
   } else {
@@ -171,7 +176,7 @@ impl Workspace {
     let target = address.to_string();
     div()
       .id(SharedString::from(format!("{action:?}-{address}")))
-      .size(px(22.0))
+      .size(px(PANE_BUTTON))
       .flex()
       .items_center()
       .justify_center()
@@ -289,7 +294,7 @@ impl Workspace {
       .gap_2()
       .pl(px(header_left))
       .pr_1()
-      .text_size(px(13.0))
+      .text_size(px(PANE_TITLE_SIZE))
       .text_color(if is_focused {
         hsla(palette.foreground)
       } else {

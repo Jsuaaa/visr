@@ -6,6 +6,8 @@ use super::*;
 
 /// The name a folder starts with, until its rename ends.
 const NEW_FOLDER_NAME: &str = "New folder";
+/// The close slot at a sidebar line's end; the folder's graph button beside it is as wide.
+pub(super) const CLOSE_SLOT: f32 = 20.0;
 
 /// What a row does when opened, with the workspace it acts on.
 type OnOpen = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
@@ -26,6 +28,8 @@ struct SidebarRow {
   in_folder: bool,
   /// What clicking the row does.
   on_open: Option<OnOpen>,
+  /// Drawn just before the close slot. Only folders have one.
+  graph_button: Option<AnyElement>,
 }
 
 pub(super) fn indicator_color(indicator: Indicator, colors: Colors) -> Hsla {
@@ -227,6 +231,7 @@ impl Workspace {
       is_live,
       in_folder,
       on_open,
+      graph_button,
     } = content;
     let (id, row) = match &key {
       SidebarKey::Row(row) => (format!("row-{row}"), Some(row.clone())),
@@ -281,8 +286,8 @@ impl Workspace {
         .child(name),
     };
     let close_slot = div()
-      .h(px(20.0))
-      .min_w(px(20.0))
+      .h(px(CLOSE_SLOT))
+      .min_w(px(CLOSE_SLOT))
       .flex()
       .items_center()
       .justify_center()
@@ -346,6 +351,7 @@ impl Workspace {
           .rounded_full()
           .when_some(dot, |slot, dot| slot.bg(indicator_color(dot, colors))),
       )
+      .children(graph_button)
       .child(close)
       .children(marker)
       .into_any_element()
@@ -389,9 +395,11 @@ impl Workspace {
       is_live: true,
       in_folder,
       on_open: Some(Box::new(move |workspace, window, cx| {
+        workspace.close_graph();
         workspace.layout.select_tab(index);
         workspace.changed(window, cx);
       })),
+      graph_button: None,
     };
     self.sidebar_row(content, cx)
   }
@@ -417,10 +425,12 @@ impl Workspace {
       in_folder,
       on_open: is_live.then(|| -> OnOpen {
         Box::new(move |workspace, window, cx| {
+          workspace.close_graph();
           workspace.layout.show(&address);
           workspace.changed(window, cx);
         })
       }),
+      graph_button: None,
     };
     self.sidebar_row(content, cx)
   }
@@ -458,6 +468,7 @@ impl Workspace {
         workspace.layout.toggle_folder(id);
         workspace.changed(window, cx);
       })),
+      graph_button: Some(self.graph_button(id, cx)),
     };
     self.sidebar_row(content, cx)
   }

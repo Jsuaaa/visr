@@ -307,6 +307,7 @@ pub enum Action {
   ToggleFolder,
   RemoveFromFolder,
   ToggleSidebar,
+  ToggleGraph,
   ZoomPane,
   Copy,
   Paste,
@@ -330,6 +331,7 @@ fn action_named(name: &str) -> Option<Action> {
     "toggle_folder" => Action::ToggleFolder,
     "remove_from_folder" => Action::RemoveFromFolder,
     "toggle_sidebar" => Action::ToggleSidebar,
+    "toggle_graph" => Action::ToggleGraph,
     "zoom_pane" => Action::ZoomPane,
     "copy" => Action::Copy,
     "paste" => Action::Paste,
@@ -541,6 +543,18 @@ mod tests {
         assert!(action_named(name).is_some(), "{name} is not an action");
         assert!(keys.contains_key(name), "{platform} has no key for {name}");
       }
+    }
+  }
+
+  #[test]
+  fn graph_actions_have_a_default_key_on_every_platform() {
+    for (platform, file) in DEFAULT_FILES {
+      let keys = default_keys(file);
+      assert!(action_named("toggle_graph").is_some());
+      assert!(
+        keys.contains_key("toggle_graph"),
+        "{platform} has no key for toggle_graph"
+      );
     }
   }
 

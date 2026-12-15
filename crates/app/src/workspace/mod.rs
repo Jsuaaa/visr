@@ -52,6 +52,7 @@ mod changes;
 mod config_watch;
 mod drag;
 mod files;
+mod graph;
 mod panel;
 mod panes;
 mod reload;
@@ -65,6 +66,7 @@ mod toolbar;
 use changes::GitView;
 use config_watch::ConfigWatch;
 use drag::{DraggedLine, DropEdge, drag_preview, drop_marker, drop_outline};
+use graph::{GraphEffect, graph_effect};
 use panel::{OutputLook, PANEL_WIDTH, Panel, PanelSwitch, TreeState};
 use resize::{Edge, EdgeDrag};
 use sidebar::visible_keys;
@@ -210,6 +212,8 @@ pub(crate) struct Workspace {
   closing_pane: Option<ClosingPane>,
   /// A pane drawn over the rest of its tab, as if alone.
   zoom: Option<Zoom>,
+  /// A folder's graph drawn in place of the panes, or on its way out.
+  graph: Option<graph::GraphView>,
   /// Where each pane and the area they share were laid out, for a zoom to grow from.
   pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
   panes_area: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -385,6 +389,7 @@ impl Workspace {
       split_motion: None,
       closing_pane: None,
       zoom: None,
+      graph: None,
       pane_bounds: Rc::default(),
       panes_area: Rc::default(),
       focus_handle: cx.focus_handle(),
@@ -445,8 +450,9 @@ impl Workspace {
     cx.notify();
   }
 
-  /// After any layout change: save it, match the panes to the active tab, focus the right one.
+  /// After any layout change: redraw the open graph, save it, match the panes to the active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.refresh_graph();
     self.sync_panes(window, cx);
     self.save();
     self.note_focus(cx);

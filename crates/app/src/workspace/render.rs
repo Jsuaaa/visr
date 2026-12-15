@@ -29,6 +29,13 @@ impl Render for Workspace {
     {
       self.split_motion = None;
     }
+    if self
+      .graph
+      .as_ref()
+      .is_some_and(|graph| !graph.open && graph.fade.done(now))
+    {
+      self.graph = None;
+    }
     let items = sidebar_items(&self.layout, &self.terminals);
     self.track_motion(&items, now);
     let zooming = self.zoom.as_ref().is_some_and(|zoom| !zoom.tween.done(now));
@@ -52,7 +59,11 @@ impl Render for Workspace {
       || self
         .toolbar_menu
         .as_ref()
-        .is_some_and(|menu| !menu.shown.done(now));
+        .is_some_and(|menu| !menu.shown.done(now))
+      || self
+        .graph
+        .as_ref()
+        .is_some_and(|graph| !graph.fade.done(now));
     if resizing || fading {
       window.request_animation_frame();
     }
@@ -68,7 +79,14 @@ impl Render for Workspace {
       (self.sidebar_width, self.sidebar_open),
       (self.panel_width, self.panel.is_some()),
     );
+    // Once the graph has faded in, the panes under it are not drawn. Their views live on and
+    // keep their size, as an inactive tab's do.
+    let covered = self
+      .graph
+      .as_ref()
+      .is_some_and(|graph| graph.open && graph.fade.done(now));
     let panes = match self.layout.active() {
+      _ if covered => div().into_any_element(),
       Some(tab) => self.render_node(&tab.root, Vec::new(), (true, true), cx),
       None => self.render_empty(cx),
     };
@@ -79,6 +97,11 @@ impl Render for Workspace {
       && self.renaming.is_none()
       && !self.focus_handle.contains_focused(window, cx)
     {
+      window.focus(&self.focus_handle);
+    }
+    // The graph hides the panes, so the window holds the keyboard and no key reaches a hidden
+    // terminal. `is_focused`, since `contains_focused` is also true while a pane holds it.
+    if self.graph_open() && self.renaming.is_none() && !self.focus_handle.is_focused(window) {
       window.focus(&self.focus_handle);
     }
     let config_error = self.config_error.as_ref().map(|error| {
@@ -112,7 +135,8 @@ impl Render for Workspace {
           .min_h_0()
           .child(panes)
           .child(self.measure_area())
-          .children(self.render_zoom(now, cx)),
+          .when(!covered, |area| area.children(self.render_zoom(now, cx)))
+          .children(self.render_graph(&items, now, cx)),
       )
       .children(reconnecting)
       .children(config_error)
