@@ -141,14 +141,19 @@ impl Workspace {
     *graph = fresh;
   }
 
-  /// Shows `address` in its pane and closes the graph. Does nothing while the graph fades out.
+  /// Shows `address` in its pane and closes the graph. Does nothing while the graph fades out,
+  /// or for an ended session, which would take the focused pane's place and then leave the tab.
   pub(super) fn open_from_graph(
     &mut self,
     address: &str,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    if !self.graph_open() {
+    let live = self
+      .terminals
+      .get(address)
+      .is_some_and(|terminal| terminal.state == TerminalState::Live);
+    if !self.graph_open() || !live {
       return;
     }
     self.layout.show(address);
@@ -411,6 +416,7 @@ impl Workspace {
       } else {
         colors.border
       };
+      let is_live = terminal.is_some_and(|terminal| terminal.state == TerminalState::Live);
       let owned = address.to_string();
       let first_line = div()
         .flex()
@@ -451,9 +457,16 @@ impl Workspace {
         } else {
           colors.surface_raised
         })
-        .cursor_pointer()
-        .hover(|card| card.bg(colors.surface_raised_hover))
-        .active(|card| card.bg(colors.surface_active))
+        .when(is_live, |card| {
+          card
+            .cursor_pointer()
+            .hover(|card| card.bg(colors.surface_raised_hover))
+            .active(|card| card.bg(colors.surface_active))
+            .on_click(cx.listener(move |workspace, _, window, cx| {
+              cx.stop_propagation();
+              workspace.open_from_graph(&owned, window, cx);
+            }))
+        })
         .child(first_line)
         .children(doing.map(|doing| {
           div()
@@ -464,11 +477,7 @@ impl Workspace {
         // GPUI can't tell whether the line was cut, so the full text is always one hover away.
         .when_some(doing, |card, doing| {
           card.tooltip(tooltip(doing.to_string(), None))
-        })
-        .on_click(cx.listener(move |workspace, _, window, cx| {
-          cx.stop_propagation();
-          workspace.open_from_graph(&owned, window, cx);
-        }));
+        });
       Some(card)
     });
     let size = graph_size(graph);
