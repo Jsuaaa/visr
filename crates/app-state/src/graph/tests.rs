@@ -239,3 +239,16 @@ fn activity_prefers_the_title_then_the_message() {
   assert_eq!(activity_of("t3"), None);
   assert_eq!(activity_of("t4"), None);
 }
+
+#[test]
+fn sessions_that_name_each_other_as_parent_still_make_a_graph() {
+  let mut terminals = core(&["t1", "t2", "t3", "t4", "t5"]);
+  let layout = layout_with(&[], vec![folder(1, false, &["t1", "t2", "t4"])]);
+  let items = sidebar_items(&layout, &terminals);
+  started(&mut terminals, "t1", "t4");
+  started(&mut terminals, "t4", "t1");
+  let graph = graph_of(&items, &terminals);
+  let mut nodes: Vec<&str> = graph.nodes().collect();
+  nodes.sort_unstable();
+  assert_eq!(nodes, ["t1", "t2", "t4"]);
+}
