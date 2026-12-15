@@ -17,6 +17,10 @@ const ROW_GAP: f32 = 48.0;
 /// The extra room above the unconnected row, so the team above reads on its own.
 const UNCONNECTED_GAP: f32 = 32.0;
 const GRAPH_PADDING: f32 = 24.0;
+/// A card's side padding inside its 1 px border.
+const NODE_PADDING_X: f32 = 12.0;
+/// The selected card's side padding, 1 px less to make room for its 2 px border.
+const SELECTED_PADDING_X: f32 = NODE_PADDING_X - 1.0;
 
 /// The graph drawn in place of the panes: which folder, what it shows, and its fade.
 pub(super) struct GraphView {
@@ -445,22 +449,31 @@ impl Workspace {
         .top(at.y)
         .w(px(NODE_WIDTH))
         .h(px(NODE_HEIGHT))
-        .px_3()
         .flex()
         .flex_col()
         .justify_center()
         .rounded_md()
-        .border_1()
+        // The selection's thicker border is its cue even when a blocked card keeps its color.
+        // The padding gives back the width it takes, so the text doesn't move.
+        .map(|card| {
+          if is_selected {
+            card.border_2().px(px(SELECTED_PADDING_X))
+          } else {
+            card.border_1().px(px(NODE_PADDING_X))
+          }
+        })
         .border_color(border)
         .bg(if is_selected {
           colors.surface_active
         } else {
           colors.surface_raised
         })
+        .when(is_live && !is_selected, |card| {
+          card.hover(|card| card.bg(colors.surface_raised_hover))
+        })
         .when(is_live, |card| {
           card
             .cursor_pointer()
-            .hover(|card| card.bg(colors.surface_raised_hover))
             .active(|card| card.bg(colors.surface_active))
             .on_click(cx.listener(move |workspace, _, window, cx| {
               cx.stop_propagation();
