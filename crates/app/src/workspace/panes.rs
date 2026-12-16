@@ -317,9 +317,16 @@ impl Workspace {
         .as_ref()
         .map(|wallpaper| wallpaper.dim),
     );
-    // Over a wallpaper each card draws the image itself, rounded like the card, so its corners and
-    // the gaps between panes keep the theme's colors. The terminal's background goes on top, see-
-    // through, so it is the same under the header and the screen.
+    let border = if is_focused {
+      colors.border_focused
+    } else {
+      colors.border
+    };
+    // Over a wallpaper each card draws the image itself, so the gaps between panes keep the theme's
+    // colors. The terminal's background goes on top, see-through, so it is the same under the
+    // header and the screen. GPUI rounds a cover-fit image at its own, larger bounds and clips only
+    // to a rectangle, so a ring in the window's color covers what lies outside the card's curve,
+    // and the card's edge is drawn again over it.
     let layers = wallpaper.map(|(image, dim)| {
       let layer = || {
         div()
@@ -340,6 +347,28 @@ impl Workspace {
           .into_any_element(),
         layer().bg(dim_overlay(dim)).into_any_element(),
         layer().bg(glass(background)).into_any_element(),
+        // Insets are from inside the card's border; this one reaches PANE_RADIUS past its outer
+        // edge, so the ring's inner curve is the card's outer curve.
+        div()
+          .absolute()
+          .top(px(-PANE_BORDER_WIDTH - PANE_RADIUS))
+          .left(px(-PANE_BORDER_WIDTH - PANE_RADIUS))
+          .right(px(-PANE_BORDER_WIDTH - PANE_RADIUS))
+          .bottom(px(-PANE_BORDER_WIDTH - PANE_RADIUS))
+          .rounded(px(2.0 * PANE_RADIUS))
+          .border(px(PANE_RADIUS))
+          .border_color(colors.surface)
+          .into_any_element(),
+        div()
+          .absolute()
+          .top(px(-PANE_BORDER_WIDTH))
+          .left(px(-PANE_BORDER_WIDTH))
+          .right(px(-PANE_BORDER_WIDTH))
+          .bottom(px(-PANE_BORDER_WIDTH))
+          .rounded(px(PANE_RADIUS))
+          .border(px(PANE_BORDER_WIDTH))
+          .border_color(border)
+          .into_any_element(),
       ]
     });
     div()
@@ -350,11 +379,7 @@ impl Workspace {
       .overflow_hidden()
       .rounded(px(PANE_RADIUS))
       .border(px(PANE_BORDER_WIDTH))
-      .border_color(if is_focused {
-        colors.border_focused
-      } else {
-        colors.border
-      })
+      .border_color(border)
       .when(layers.is_none(), |card| card.bg(background))
       .children(layers.into_iter().flatten())
       .when(!zoomed, |card| card.child(self.measure_pane(address)))
