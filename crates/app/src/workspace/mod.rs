@@ -22,8 +22,8 @@ use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
   AnyElement, App, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Hsla, KeyDownEvent,
   MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-  SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, point, prelude::*, px,
-  relative, rgb,
+  ScrollWheelEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div,
+  point, prelude::*, px, relative, rgb,
 };
 use hc_client::{Client, Notice};
 use hc_proto::types::{
@@ -214,6 +214,13 @@ pub(crate) struct Workspace {
   zoom: Option<Zoom>,
   /// A folder's graph drawn in place of the panes, or on its way out.
   graph: Option<graph::GraphView>,
+  /// Where the person dragged graph cards, by address, in the graph's own coordinates. Kept
+  /// until Visr quits, so a graph opened again shows them where they were left.
+  // ponytail: a card keeps its spot when the team around it changes; save to the core if
+  // people want the arrangement to survive a restart.
+  graph_moved: HashMap<String, Point<Pixels>>,
+  /// How wide the person dragged graph cards, by address, kept as long as `graph_moved`.
+  graph_widths: HashMap<String, f32>,
   /// Where each pane and the area they share were laid out, for a zoom to grow from.
   pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
   panes_area: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -390,6 +397,8 @@ impl Workspace {
       closing_pane: None,
       zoom: None,
       graph: None,
+      graph_moved: HashMap::new(),
+      graph_widths: HashMap::new(),
       pane_bounds: Rc::default(),
       panes_area: Rc::default(),
       focus_handle: cx.focus_handle(),
@@ -453,7 +462,7 @@ impl Workspace {
   /// After any layout change: refresh the open graph, save the layout, match the panes to the
   /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    self.refresh_graph();
+    self.refresh_graph(window);
     self.sync_panes(window, cx);
     self.save();
     self.note_focus(cx);

@@ -12,6 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - See a folder's sessions, and the subagents they start, as a graph that shows what each one is
   doing, and open any of them from there
 - Open or close the active folder's graph with Cmd+G / Ctrl+Shift+G
+- Drag the graph's background or scroll to move around it, and drag a session's card to place it
+- Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
+  dragged to widen it further, or double-clicked to reset it
 
 ## [0.2.0] - 2026-11-26
 
