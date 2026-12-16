@@ -98,6 +98,10 @@ impl Workspace {
         self.reload_theme(window, cx);
         return;
       }
+      Action::OpenAppearance => {
+        self.toggle_appearance(window, cx);
+        return;
+      }
       Action::Quit => {
         cx.quit();
         return;
@@ -226,6 +230,14 @@ impl Workspace {
       return;
     }
     if let Some(action) = self.config.keys.action(&input::key_press(&event.keystroke)) {
+      // A color field in the appearance panel keeps copy and paste for its own text.
+      let in_panel = self
+        .appearance
+        .as_ref()
+        .is_some_and(|panel| panel.focus.contains_focused(window, cx));
+      if in_panel && matches!(action, Action::Copy | Action::Paste) {
+        return;
+      }
       cx.stop_propagation();
       self.run_action(action, window, cx);
     }

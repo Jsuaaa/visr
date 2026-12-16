@@ -50,7 +50,8 @@ impl TextField {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let focus = cx.focus_handle();
+    // A tab stop, so the keyboard can move into a field that a screen has laid out among others.
+    let focus = cx.focus_handle().tab_stop(true);
     window.focus(&focus);
     Self {
       buffer: EditBuffer::new(text),

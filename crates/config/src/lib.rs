@@ -386,6 +386,8 @@ pub enum Action {
   Copy,
   Paste,
   ReloadTheme,
+  /// Opens the appearance panel, or closes it when it is open.
+  OpenAppearance,
   Quit,
 }
 
@@ -409,6 +411,7 @@ fn action_named(name: &str) -> Option<Action> {
     "copy" => Action::Copy,
     "paste" => Action::Paste,
     "reload_theme" => Action::ReloadTheme,
+    "open_appearance" => Action::OpenAppearance,
     "quit" => Action::Quit,
     _ => match name.strip_prefix("select_tab_")?.parse() {
       Ok(tab @ 1..=9) => Action::SelectTab(tab - 1),
@@ -685,6 +688,17 @@ mod tests {
         assert!(action_named(name).is_some(), "{name} is not an action");
         assert!(keys.contains_key(name), "{platform} has no key for {name}");
       }
+    }
+  }
+
+  #[test]
+  fn open_appearance_has_a_default_key_on_every_platform() {
+    for (platform, file) in DEFAULT_FILES {
+      assert!(action_named("open_appearance").is_some());
+      assert!(
+        default_keys(file).contains_key("open_appearance"),
+        "{platform} has no key for open_appearance"
+      );
     }
   }
 

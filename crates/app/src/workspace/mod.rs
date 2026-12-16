@@ -48,6 +48,9 @@ use ui::tokens::{
 };
 
 mod actions;
+mod appearance;
+mod appearance_view;
+mod appearance_write;
 mod changes;
 mod config_watch;
 mod drag;
@@ -62,6 +65,9 @@ mod sidebar;
 mod sidebar_menu;
 mod toolbar;
 
+use appearance::AppearancePanel;
+pub(crate) use appearance::toggle_appearance_in_active_window;
+use appearance_write::Pending;
 use changes::GitView;
 use config_watch::ConfigWatch;
 use drag::{DraggedLine, DropEdge, drag_preview, drop_marker, drop_outline};
@@ -172,6 +178,18 @@ pub(crate) struct Workspace {
   wallpaper_error: Option<SharedString>,
   /// The wallpaper being decoded; a newer one replaces it.
   _wallpaper_load: Option<Task<()>>,
+  /// The appearance panel, from opening to the end of its slide out.
+  appearance: Option<AppearancePanel>,
+  /// What the panel changed in memory and has yet to write.
+  appearance_pending: Pending,
+  /// Why the panel couldn't save, as a full sentence; cleared by the next save that works.
+  appearance_notice: Option<SharedString>,
+  /// Waits for the changes to stop, then writes them.
+  _appearance_debounce: Option<Task<()>>,
+  /// The write under way. It is never replaced while it runs, or a change would be lost.
+  _appearance_write: Option<Task<()>>,
+  /// The file picker and the copy of the image it returned.
+  _appearance_choose: Option<Task<()>>,
   /// The connection to the core dropped and a new one is being tried.
   reconnecting: bool,
   menu: Option<SidebarMenu>,
@@ -364,6 +382,12 @@ impl Workspace {
       wallpaper_source: None,
       wallpaper_error: None,
       _wallpaper_load: None,
+      appearance: None,
+      appearance_pending: Pending::default(),
+      appearance_notice: None,
+      _appearance_debounce: None,
+      _appearance_write: None,
+      _appearance_choose: None,
       reconnecting: false,
       menu: None,
       toolbar_menu: None,
@@ -449,6 +473,7 @@ impl Workspace {
 
   /// Installs `theme` for the chrome and every terminal, and repaints once.
   fn apply_theme(&mut self, theme: &theme::Theme, cx: &mut Context<Self>) {
+    self.note_theme_applied(theme);
     ui::colors::install(&theme.ui, cx);
     cx.set_global(TerminalColors::new(&theme.terminal));
     let palette = TerminalColors::palette(cx);

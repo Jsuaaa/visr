@@ -32,6 +32,22 @@ files in `themes/`. After editing a theme file, press the `reload_theme` shortcu
 `config.toml` changes it. While no `theme` line is set, the system appearance is followed on its
 own.
 
+### The appearance panel
+
+Appearance (the `open_appearance` shortcut, `cmd-,` on macOS and `ctrl-,` elsewhere, also in the app
+menu on macOS and in the toolbar's menu) changes all of this without editing a file. It lists
+"Match system" and every theme it finds, edits nine colors (the background and sidebar, text,
+muted text, the focused pane edge, the accent, and the terminal's text, background, cursor and
+selection), and sets the wallpaper: it copies the image you choose into `wallpapers/` next to
+`config.toml`, with dim, blur and "Show behind sidebar".
+
+Changes show at once and are saved a moment later. Wallpaper and style changes edit `config.toml`
+in place and keep its comments and other keys. Color changes are saved as a complete theme file,
+`themes/custom.toml`, and `theme = "custom"` is set. The panel starts that file with the line
+`# Written by Visr's appearance panel.` and rewrites only files that begin with it: if a
+`custom.toml` you wrote exists, the panel uses `custom_2.toml`, and so on. Remove that line to keep
+a file as it is. Built-in themes are never written to disk.
+
 ## The file
 
 A theme file has three tables.

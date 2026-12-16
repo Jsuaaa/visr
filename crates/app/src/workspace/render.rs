@@ -29,6 +29,13 @@ impl Render for Workspace {
     {
       self.split_motion = None;
     }
+    if self
+      .appearance
+      .as_ref()
+      .is_some_and(|panel| panel.closing && panel.shown.done(now))
+    {
+      self.appearance = None;
+    }
     let items = sidebar_items(&self.layout, &self.terminals);
     self.track_motion(&items, now);
     let zooming = self.zoom.as_ref().is_some_and(|zoom| !zoom.tween.done(now));
@@ -47,6 +54,10 @@ impl Render for Workspace {
     }
     let fading = !self.entrance.done(now)
       || self.panel_switch.is_some()
+      || self
+        .appearance
+        .as_ref()
+        .is_some_and(|panel| !panel.shown.done(now))
       || !self.row_motion.is_empty()
       || self.menu.as_ref().is_some_and(|menu| !menu.shown.done(now))
       || self
@@ -95,6 +106,10 @@ impl Render for Workspace {
       .wallpaper_error
       .clone()
       .map(|notice| banner(notice, colors));
+    let appearance_notice = self
+      .appearance_notice
+      .clone()
+      .map(|notice| banner(notice, colors));
     let reconnecting = self
       .reconnecting
       .then(|| banner("Lost the connection to herdr-core. Reconnecting…", colors));
@@ -129,6 +144,7 @@ impl Render for Workspace {
       .children(config_error)
       .children(theme_notice)
       .children(wallpaper_notice)
+      .children(appearance_notice)
       // The toolbar is drawn over the window's corner; this keeps its room.
       .when(self.layout.focused().is_some(), |main| {
         main.child(div().h(px(TOOLBAR_HEIGHT)).flex_none())
@@ -213,6 +229,7 @@ impl Render for Workspace {
           .left(px(TOGGLE_LEFT))
           .child(self.sidebar_toggle(cx)),
       )
+      .children(self.render_appearance(now, window, cx))
       .when(!self.entrance.done(now), |root| {
         root.child(
           div()

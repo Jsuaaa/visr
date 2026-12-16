@@ -290,7 +290,7 @@ pub fn to_toml(theme: &Theme, name: &str) -> String {
 }
 
 /// `#rrggbb`, or `#rrggbbaa` when the color is not opaque.
-fn hex(color: Rgba) -> String {
+pub fn hex(color: Rgba) -> String {
   let Rgba { r, g, b, a } = color;
   if a == u8::MAX {
     format!("#{r:02x}{g:02x}{b:02x}")
