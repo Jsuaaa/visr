@@ -32,6 +32,46 @@ impl Workspace {
     }));
   }
 
+  /// Decodes the configured wallpaper off the UI thread. It does nothing when the image and blur
+  /// are what is already loaded, and clears the wallpaper when the config has none. The old image
+  /// stays up until the new one is ready, so changing it never flashes the plain background.
+  pub(super) fn load_wallpaper(&mut self, cx: &mut Context<Self>) {
+    let Some(wallpaper) = &self.config.wallpaper else {
+      self.wallpaper = None;
+      self.wallpaper_source = None;
+      self.wallpaper_error = None;
+      self._wallpaper_load = None;
+      return;
+    };
+    let source = (wallpaper.image.clone(), wallpaper.blur);
+    if self.wallpaper_source.as_ref() == Some(&source) {
+      return;
+    }
+    self.wallpaper_source = Some(source.clone());
+    let (path, blur) = source;
+    self._wallpaper_load = Some(cx.spawn(async move |this, cx| {
+      let prepared = cx
+        .background_executor()
+        .spawn(async move { wallpaper::prepare(&path, blur) })
+        .await;
+      let _ = this.update(cx, |workspace, cx| {
+        match prepared {
+          Ok(pixels) => {
+            workspace.wallpaper = Some(wallpaper::to_render_image(pixels));
+            workspace.wallpaper_error = None;
+          }
+          Err(error) => {
+            workspace.wallpaper = None;
+            workspace.wallpaper_error = Some(error.to_string().into());
+            // A failed load is tried again at the next config change.
+            workspace.wallpaper_source = None;
+          }
+        }
+        cx.notify();
+      });
+    }));
+  }
+
   fn apply_config(
     &mut self,
     loaded: Result<Config, config::ConfigError>,
@@ -48,6 +88,7 @@ impl Workspace {
             .update(cx, |view, cx| view.set_config(&self.config, window, cx));
         }
         self.reload_theme(window, cx);
+        self.load_wallpaper(cx);
       }
       Err(error) => self.config_error = Some(error.to_string()),
     }

@@ -21,16 +21,16 @@ use app_state::{
 use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
   AnyElement, App, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Hsla, KeyDownEvent,
-  MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-  SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, point, prelude::*, px,
-  relative, rgb,
+  MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
+  ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, img,
+  point, prelude::*, px, relative, rgb,
 };
 use hc_client::{Client, Notice};
 use hc_proto::types::{
   Change, RemoveResult, RunParams, Size, SubscribeResult, TemplateInfo, Terminal, TerminalParams,
   TerminalState,
 };
-use ui::colors::Colors;
+use ui::colors::{Colors, dim_overlay, glass};
 use ui::icons::{
   ICON_CODE, ICON_ELLIPSIS, ICON_EXPAND, ICON_FOLDER, ICON_FOLDER_OPENED, ICON_FONT, ICON_RESTORE,
   ICON_SOURCE_CONTROL, ICON_TERMINAL, ShellColors, StackColors, close_icon, glyph_icon, plus_icon,
@@ -77,6 +77,7 @@ use crate::input;
 use crate::notice;
 use crate::system_appearance;
 use crate::terminal_view::{Output, PaneFocused, TerminalColors, TerminalView, hsla};
+use crate::wallpaper;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -162,6 +163,15 @@ pub(crate) struct Workspace {
   config_error: Option<String>,
   /// What the applied config and theme left out, in full sentences.
   theme_notice: Option<SharedString>,
+  /// The configured wallpaper, decoded and ready to draw; `None` while loading or when it failed.
+  wallpaper: Option<Arc<RenderImage>>,
+  /// The image path and blur `wallpaper` was last loaded for, so an unrelated config change
+  /// doesn't decode it again.
+  wallpaper_source: Option<(PathBuf, bool)>,
+  /// Why the wallpaper couldn't be loaded, as a full sentence.
+  wallpaper_error: Option<SharedString>,
+  /// The wallpaper being decoded; a newer one replaces it.
+  _wallpaper_load: Option<Task<()>>,
   /// The connection to the core dropped and a new one is being tried.
   reconnecting: bool,
   menu: Option<SidebarMenu>,
@@ -350,6 +360,10 @@ impl Workspace {
       config,
       config_error,
       theme_notice,
+      wallpaper: None,
+      wallpaper_source: None,
+      wallpaper_error: None,
+      _wallpaper_load: None,
       reconnecting: false,
       menu: None,
       toolbar_menu: None,
@@ -396,6 +410,7 @@ impl Workspace {
     workspace.remove_clean_exits();
     workspace.changed(window, cx);
     workspace.check_config(window, cx);
+    workspace.load_wallpaper(cx);
     workspace.follow_system_appearance(window, cx);
     workspace
   }

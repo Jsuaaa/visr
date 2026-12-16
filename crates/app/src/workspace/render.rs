@@ -91,9 +91,20 @@ impl Render for Workspace {
       .theme_notice
       .clone()
       .map(|notice| banner(notice, colors));
+    let wallpaper_notice = self
+      .wallpaper_error
+      .clone()
+      .map(|notice| banner(notice, colors));
     let reconnecting = self
       .reconnecting
       .then(|| banner("Lost the connection to herdr-core. Reconnecting…", colors));
+    let wallpaper = self.wallpaper.clone().zip(
+      self
+        .config
+        .wallpaper
+        .as_ref()
+        .map(|wallpaper| wallpaper.dim),
+    );
     let main = div()
       .flex_1()
       .min_w_0()
@@ -117,6 +128,7 @@ impl Render for Workspace {
       .children(reconnecting)
       .children(config_error)
       .children(theme_notice)
+      .children(wallpaper_notice)
       // The toolbar is drawn over the window's corner; this keeps its room.
       .when(self.layout.focused().is_some(), |main| {
         main.child(div().h(px(TOOLBAR_HEIGHT)).flex_none())
@@ -129,8 +141,27 @@ impl Render for Workspace {
       .relative()
       .flex()
       .size_full()
-      .bg(colors.surface)
+      // With a wallpaper, the window has no color of its own: the image is the background.
+      .when(wallpaper.is_none(), |root| root.bg(colors.surface))
       .text_color(colors.text)
+      .children(wallpaper.into_iter().flat_map(|(image, dim)| {
+        [
+          img(image)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+          div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(dim_overlay(dim))
+            .into_any_element(),
+        ]
+      }))
       .when(shown > 0.0, |root| {
         root.child(
           div()

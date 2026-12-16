@@ -11,6 +11,7 @@ license = "GPL-3.0-or-later"
 app-state = { path = "crates/app-state" }
 config = { path = "crates/config" }
 gpui = "0.2.2"
+image = "0.25.10"
 hc-client = { path = "crates/hc-client" }
 hc-proto = { path = "crates/hc-proto" }
 serde = { version = "1.0.229", features = ["derive"] }

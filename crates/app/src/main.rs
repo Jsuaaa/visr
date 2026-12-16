@@ -14,6 +14,7 @@ mod setup;
 mod startup;
 mod terminal_view;
 mod tree;
+mod wallpaper;
 mod workspace;
 
 use std::borrow::Cow;

@@ -309,6 +309,14 @@ impl Workspace {
           workspace.changed(window, cx);
         }),
       );
+    // Over a wallpaper the terminal's background lets it show through. The card paints it, once,
+    // so it is the same under the header and the screen.
+    let background = hsla(palette.background);
+    let background = if self.wallpaper.is_some() {
+      glass(background)
+    } else {
+      background
+    };
     div()
       .size_full()
       .flex()
@@ -321,7 +329,7 @@ impl Workspace {
       } else {
         colors.border
       })
-      .bg(hsla(palette.background))
+      .bg(background)
       .when(!zoomed, |card| {
         card.relative().child(self.measure_pane(address))
       })

@@ -588,12 +588,20 @@ impl Workspace {
       )
       .children(templates)
       .children(end_marker);
+    // Over a wallpaper the sidebar is see-through, unless it was asked to keep its own color.
+    let own_color = self.wallpaper.is_some()
+      && self
+        .config
+        .wallpaper
+        .as_ref()
+        .is_some_and(|wallpaper| !wallpaper.behind_sidebar);
     div()
       .w(px(self.sidebar_drawn))
       .h_full()
       .flex_none()
       .flex()
       .flex_col()
+      .when(own_color, |sidebar| sidebar.bg(colors.surface))
       .text_color(colors.text)
       .text_size(px(ROW_TEXT_SIZE))
       .child(titlebar)

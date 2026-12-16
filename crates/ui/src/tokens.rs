@@ -76,3 +76,6 @@ pub const LINE_GAP: f32 = 2.0;
 /// The height of the marker that shows where a dragged line lands. It sits in the gap between two
 /// lines, so it is exactly as tall as that gap.
 pub const DROP_MARKER_HEIGHT: f32 = LINE_GAP;
+/// The most opaque a surface may be while a wallpaper shows behind it: low enough for the image
+/// to read through, high enough to keep text on it legible.
+pub const GLASS_ALPHA: f32 = 0.72;

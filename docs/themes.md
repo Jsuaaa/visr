@@ -132,6 +132,15 @@ behind_sidebar = true
 - A `dim` outside `-1` to `1` is clamped, and Visr tells you once.
 - Unknown keys in the table are an error.
 
+### How the image shows
+
+The image fills the window, cropped to cover it, and `dim` is drawn over it. With a wallpaper set,
+the window has no color of its own: each terminal's background is drawn at most 72% opaque, so the
+image shows through, and the sidebar and side panel show it directly. With `behind_sidebar = false`
+the sidebar is drawn in the theme's `surface` color instead. Menus, buttons and other small
+elements keep their theme colors. Text colors are not changed, so choose `dim` for the contrast
+you need.
+
 ## Partial themes and errors
 
 A theme may set only some roles.

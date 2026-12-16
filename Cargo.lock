@@ -6099,6 +6099,7 @@ dependencies = [
  "gpui",
  "hc-client",
  "hc-proto",
+ "image",
  "notify",
  "serde_json",
  "term",
