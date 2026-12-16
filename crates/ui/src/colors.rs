@@ -108,7 +108,7 @@ pub fn dim_overlay(dim: f32) -> Hsla {
 }
 
 /// A theme color as a GPUI color.
-fn hsla(color: theme::Rgba) -> Hsla {
+pub(crate) fn hsla(color: theme::Rgba) -> Hsla {
   Rgba {
     r: f32::from(color.r) / 255.0,
     g: f32::from(color.g) / 255.0,

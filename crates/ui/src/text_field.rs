@@ -68,6 +68,15 @@ impl TextField {
     self.buffer.text()
   }
 
+  /// Replaces the text with `text` when it differs, for an owner that shows a value it also
+  /// changes by other means. The caller must not call it while the person is typing.
+  pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    if self.buffer.text() != text {
+      self.buffer = EditBuffer::new(text);
+      cx.notify();
+    }
+  }
+
   fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
     let keystroke = &event.keystroke;
     let modifiers = &keystroke.modifiers;

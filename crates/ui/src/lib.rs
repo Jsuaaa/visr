@@ -1,12 +1,16 @@
 //! The design system: file icons, icons, menus, motion, text input and layout tokens, and the
 //! shared components moving out of app.
 
+pub mod checkbox;
+pub mod color_picker;
 pub mod colors;
+mod drag;
 mod edit;
 pub mod file_icons;
 pub mod icons;
 pub mod link;
 pub mod menu;
 pub mod motion;
+pub mod slider;
 pub mod text_field;
 pub mod tokens;
