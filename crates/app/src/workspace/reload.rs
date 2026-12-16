@@ -37,7 +37,7 @@ impl Workspace {
   /// stays up until the new one is ready, so changing it never flashes the plain background.
   pub(super) fn load_wallpaper(&mut self, cx: &mut Context<Self>) {
     let Some(wallpaper) = &self.config.wallpaper else {
-      self.wallpaper = None;
+      self.set_wallpaper_image(None, cx);
       self.wallpaper_source = None;
       self.wallpaper_error = None;
       self._wallpaper_load = None;
@@ -57,11 +57,11 @@ impl Workspace {
       let _ = this.update(cx, |workspace, cx| {
         match prepared {
           Ok(pixels) => {
-            workspace.wallpaper = Some(wallpaper::to_render_image(pixels));
+            workspace.set_wallpaper_image(Some(wallpaper::to_render_image(pixels)), cx);
             workspace.wallpaper_error = None;
           }
           Err(error) => {
-            workspace.wallpaper = None;
+            workspace.set_wallpaper_image(None, cx);
             workspace.wallpaper_error = Some(error.to_string().into());
             // A failed load is tried again at the next config change.
             workspace.wallpaper_source = None;
@@ -72,6 +72,15 @@ impl Workspace {
     }));
   }
 
+  /// Swaps the wallpaper and drops the old image from the GPU's sprite atlas, which otherwise
+  /// keeps every texture it was ever given. The drop waits for the end of the current update, as
+  /// a window being updated is not reachable from `App::drop_image` until then.
+  fn set_wallpaper_image(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+    if let Some(old) = std::mem::replace(&mut self.wallpaper, image) {
+      cx.defer(move |cx| cx.drop_image(old, None));
+    }
+  }
+
   fn apply_config(
     &mut self,
     loaded: Result<Config, config::ConfigError>,
@@ -79,7 +88,8 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) {
     match loaded {
-      Ok(config) => {
+      Ok(mut config) => {
+        self.appearance_pending.overlay_config(&mut config);
         self.config = config;
         self.config_error = None;
         for pane in self.panes.values() {

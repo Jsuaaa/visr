@@ -21,7 +21,8 @@ pub(crate) fn install(keys: &Keymap, cx: &mut App) {
   // The menu is set after the binding because it reads the shortcut from the bindings.
   if cfg!(target_os = "macos") {
     cx.on_action(|_: &About, cx| about::open(cx));
-    cx.on_action(|_: &OpenAppearance, cx| toggle_appearance_in_active_window(cx));
+    // Deferred: while the action is dispatched the window is borrowed, so it can't be updated yet.
+    cx.on_action(|_: &OpenAppearance, cx| cx.defer(toggle_appearance_in_active_window));
     // Bound as configured when the app starts, so the menu can show the key.
     if let Some(press) = keys.binding(Action::OpenAppearance) {
       cx.bind_keys([KeyBinding::new(

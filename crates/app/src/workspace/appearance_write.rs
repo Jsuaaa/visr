@@ -4,7 +4,7 @@
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
-use config::{ThemeChoice, Wallpaper};
+use config::{Config, ThemeChoice, Wallpaper};
 use theme::Theme;
 
 /// Changes made in memory that are not in a file yet. Kept together so a slider moved right after
@@ -22,6 +22,22 @@ pub(super) struct Pending {
 impl Pending {
   pub(super) fn is_empty(&self) -> bool {
     *self == Self::default()
+  }
+
+  /// Puts the unwritten changes on top of `config` as just read from disk, so a reload never
+  /// shows the older file over what the person has done since.
+  pub(super) fn overlay_config(&self, config: &mut Config) {
+    if let Some(choice) = &self.choice {
+      config.theme = choice.clone();
+    }
+    if let Some(wallpaper) = &self.wallpaper {
+      config.wallpaper = wallpaper.clone();
+    }
+  }
+
+  /// The theme to show: the unwritten edit when there is one, else `loaded` from disk.
+  pub(super) fn overlay_theme(&self, loaded: Theme) -> Theme {
+    self.theme.clone().unwrap_or(loaded)
   }
 }
 
@@ -66,7 +82,7 @@ pub(super) fn write(
 }
 
 /// The theme file colors are written to: the active theme's when the panel wrote it, else a new
-/// `custom` one.
+/// copy named `custom` (see `custom_theme_name`).
 fn edited_theme_name(active: &ThemeChoice, themes_dir: &Path) -> String {
   if let ThemeChoice::Named(name) = active
     && !name.is_empty()
@@ -80,8 +96,8 @@ fn edited_theme_name(active: &ThemeChoice, themes_dir: &Path) -> String {
   custom_theme_name(themes_dir)
 }
 
-/// `custom`, or `custom_2`, `custom_3`... when a theme file the person wrote by hand has that
-/// name: the panel only overwrites its own files.
+/// The first of `custom`, `custom_2`, `custom_3`... with no file yet. A new copy never replaces an
+/// earlier palette, whether the person wrote it or the panel did.
 fn custom_theme_name(themes_dir: &Path) -> String {
   let mut number = 1;
   loop {
@@ -89,11 +105,7 @@ fn custom_theme_name(themes_dir: &Path) -> String {
       1 => "custom".to_string(),
       _ => format!("custom_{number}"),
     };
-    let free = match std::fs::read_to_string(themes_dir.join(format!("{name}.toml"))) {
-      Ok(text) => theme::is_panel_owned(&text),
-      Err(_) => true,
-    };
-    if free {
+    if !themes_dir.join(format!("{name}.toml")).exists() {
       return name;
     }
     number += 1;
@@ -177,20 +189,82 @@ mod tests {
   }
 
   #[test]
-  fn custom_theme_name_skips_hand_written_files() {
+  fn custom_theme_name_skips_every_existing_file() {
     let dir = temp_dir("custom-name");
     assert_eq!(custom_theme_name(&dir), "custom");
     std::fs::write(dir.join("custom.toml"), "[meta]\nname = \"mine\"\n").expect("write");
     assert_eq!(custom_theme_name(&dir), "custom_2");
-    std::fs::write(dir.join("custom_2.toml"), "# hand written\n").expect("write");
-    assert_eq!(custom_theme_name(&dir), "custom_3");
     std::fs::write(
-      dir.join("custom.toml"),
+      dir.join("custom_2.toml"),
       format!("{}\n", theme::PANEL_HEADER),
     )
     .expect("write");
-    assert_eq!(custom_theme_name(&dir), "custom");
+    assert_eq!(custom_theme_name(&dir), "custom_3");
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn editing_from_another_style_keeps_the_earlier_custom_palette() {
+    let dir = temp_dir("write-keeps-custom");
+    let (config, themes) = (dir.join("config.toml"), dir.join("themes"));
+    std::fs::create_dir_all(&themes).expect("folder");
+    let earlier = format!("{}\n[meta]\nname = \"custom\"\n", theme::PANEL_HEADER);
+    std::fs::write(themes.join("custom.toml"), &earlier).expect("write");
+    let pending = Pending {
+      theme: Some(edited_theme()),
+      ..Pending::default()
+    };
+    let active = ThemeChoice::Named("midnight".into());
+    let chosen = write(&pending, &active, &config, &themes);
+    assert_eq!(chosen, Ok(Some(ThemeChoice::Named("custom_2".into()))));
+    assert_eq!(
+      std::fs::read_to_string(themes.join("custom.toml")).expect("kept"),
+      earlier
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_reload_keeps_what_is_not_written_yet() {
+    let mut loaded = Config::defaults();
+    let wallpaper = Wallpaper {
+      image: PathBuf::from("/a.jpg"),
+      dim: 0.5,
+      blur: false,
+      behind_sidebar: true,
+    };
+    loaded.wallpaper = Some(wallpaper.clone());
+    let none = Pending::default();
+    let mut config = loaded.clone();
+    none.overlay_config(&mut config);
+    assert_eq!(config, loaded);
+
+    let edited = Wallpaper {
+      dim: 0.9,
+      ..wallpaper
+    };
+    let pending = Pending {
+      choice: Some(ThemeChoice::Named("ember".into())),
+      wallpaper: Some(Some(edited.clone())),
+      ..Pending::default()
+    };
+    pending.overlay_config(&mut config);
+    assert_eq!(config.theme, ThemeChoice::Named("ember".into()));
+    assert_eq!(config.wallpaper, Some(edited));
+    let removed = Pending {
+      wallpaper: Some(None),
+      ..Pending::default()
+    };
+    removed.overlay_config(&mut config);
+    assert_eq!(config.wallpaper, None);
+
+    let disk = theme::default_theme(theme::Appearance::Light).theme;
+    assert_eq!(none.overlay_theme(disk.clone()), disk);
+    let pending = Pending {
+      theme: Some(edited_theme()),
+      ..Pending::default()
+    };
+    assert_eq!(pending.overlay_theme(disk), edited_theme());
   }
 
   #[test]

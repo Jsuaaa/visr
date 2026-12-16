@@ -174,7 +174,7 @@ pub(crate) fn toggle_appearance_in_active_window(cx: &mut App) {
   else {
     return;
   };
-  // A window that closed meanwhile has nothing to open the panel on.
+  // Fails only when the window closed meanwhile, which leaves nothing to open the panel on.
   let _ = window.update(cx, |workspace, window, cx| {
     workspace.toggle_appearance(window, cx)
   });
