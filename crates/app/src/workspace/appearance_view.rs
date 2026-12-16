@@ -23,6 +23,17 @@ fn option_row(
   colors: Colors,
   window: &Window,
 ) -> Stateful<Div> {
+  focus_row(id, handle, selected, colors, window).hover(|row| row.bg(colors.surface_hover))
+}
+
+/// The row's shape and focus ring without a hover style, which GPUI allows only once per element.
+fn focus_row(
+  id: impl Into<ElementId>,
+  handle: &FocusHandle,
+  selected: bool,
+  colors: Colors,
+  window: &Window,
+) -> Stateful<Div> {
   let ring = if handle.is_focused(window) {
     colors.border_focused
   } else {
@@ -42,7 +53,6 @@ fn option_row(
     .cursor_pointer()
     .text_size(px(ROW_TEXT_SIZE))
     .when(selected, |row| row.bg(colors.surface_active))
-    .hover(|row| row.bg(colors.surface_hover))
 }
 
 /// A button with a text label, in the same keyboard-reachable form as a row.
@@ -53,7 +63,7 @@ fn text_button(
   colors: Colors,
   window: &Window,
 ) -> Stateful<Div> {
-  option_row(id, handle, false, colors, window)
+  focus_row(id, handle, false, colors, window)
     .justify_center()
     .px_3()
     .bg(colors.surface_hover)
