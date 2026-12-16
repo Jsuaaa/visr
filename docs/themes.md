@@ -20,7 +20,8 @@ then among the built-in themes, so a user file with a built-in's name replaces i
 folder is the one holding `config.toml`: `~/.config/visr` on macOS and Linux, `%APPDATA%\visr` on
 Windows, or the folder of the file `VISR_CONFIG` points at.
 
-The built-in themes are `default` (dark) and `default_light` (light).
+The built-in themes are `default`, `midnight` and `ember` (dark), and `default_light`, `paper` and
+`mist` (light).
 
 ### Applying changes
 

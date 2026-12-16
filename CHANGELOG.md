@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Set a wallpaper in `config.toml` with a `[wallpaper]` table: image, dim, blur and whether it shows behind the sidebar
+- Four new built-in themes: `midnight` and `ember` (dark), `paper` and `mist` (light)
 
 ## [0.2.0] - 2026-11-26
 
