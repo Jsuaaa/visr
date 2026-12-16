@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Visr has its own app icon, a helmet visor, on macOS and Windows
+
 ## [0.2.0] - 2026-11-26
 
 ### Added
