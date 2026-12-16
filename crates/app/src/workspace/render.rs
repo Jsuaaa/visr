@@ -113,13 +113,6 @@ impl Render for Workspace {
     let reconnecting = self
       .reconnecting
       .then(|| banner("Lost the connection to herdr-core. Reconnecting…", colors));
-    let wallpaper = self.wallpaper.clone().zip(
-      self
-        .config
-        .wallpaper
-        .as_ref()
-        .map(|wallpaper| wallpaper.dim),
-    );
     let main = div()
       .flex_1()
       .min_w_0()
@@ -136,26 +129,6 @@ impl Render for Workspace {
           .relative()
           .flex_1()
           .min_h_0()
-          // The wallpaper lives only here, behind the panes, one image for the whole area.
-          .overflow_hidden()
-          .children(wallpaper.into_iter().flat_map(|(image, dim)| {
-            [
-              img(image)
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .into_any_element(),
-              div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(dim_overlay(dim))
-                .into_any_element(),
-            ]
-          }))
           .child(panes)
           .child(self.measure_area())
           .children(self.render_zoom(now, cx)),

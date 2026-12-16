@@ -39,6 +39,8 @@ pub const TOGGLE_TOP: f32 = TITLE_CENTER - TITLEBAR_BUTTON / 2.0;
 pub const TOGGLE_GAP: f32 = 8.0;
 /// The corner radius of a pane's card.
 pub const PANE_RADIUS: f32 = 10.0;
+/// The radius of what is drawn inside a pane's border, so it follows the border's inner curve.
+pub const PANE_INNER_RADIUS: f32 = PANE_RADIUS - PANE_BORDER_WIDTH;
 /// The height of a pane's header.
 pub const PANE_HEADER_HEIGHT: f32 = 30.0;
 /// A pane header's left padding when nothing in the corner needs room.

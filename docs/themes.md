@@ -147,8 +147,9 @@ dim = 0.3
 
 ### How the image shows
 
-The image is drawn only behind the terminals: one image for the whole area where panes live,
-cropped to cover it, with `dim` drawn over it. Each terminal's background is drawn at most 72%
+The image is drawn only behind the terminals: each pane shows it cropped to cover the pane, with
+rounded corners like the pane's, and `dim` drawn over it. The gaps between panes keep the theme's
+colors. Each terminal's background is drawn at most 72%
 opaque, so the image shows through. The sidebar, side panel, toolbar, menus and other popups keep
 their theme colors, exactly as without a wallpaper. Text colors are not changed, so choose `dim`
 for the contrast you need.

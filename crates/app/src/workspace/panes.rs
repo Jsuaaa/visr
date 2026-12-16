@@ -309,15 +309,41 @@ impl Workspace {
           workspace.changed(window, cx);
         }),
       );
-    // Over a wallpaper the terminal's background lets it show through. The card paints it, once,
-    // so it is the same under the header and the screen.
     let background = hsla(palette.background);
-    let background = if self.wallpaper.is_some() {
-      glass(background)
-    } else {
-      background
-    };
+    let wallpaper = self.wallpaper.clone().zip(
+      self
+        .config
+        .wallpaper
+        .as_ref()
+        .map(|wallpaper| wallpaper.dim),
+    );
+    // Over a wallpaper each card draws the image itself, rounded like the card, so its corners and
+    // the gaps between panes keep the theme's colors. The terminal's background goes on top, see-
+    // through, so it is the same under the header and the screen.
+    let layers = wallpaper.map(|(image, dim)| {
+      let layer = || {
+        div()
+          .absolute()
+          .top_0()
+          .left_0()
+          .size_full()
+          .rounded(px(PANE_INNER_RADIUS))
+      };
+      [
+        img(image)
+          .absolute()
+          .top_0()
+          .left_0()
+          .size_full()
+          .rounded(px(PANE_INNER_RADIUS))
+          .object_fit(ObjectFit::Cover)
+          .into_any_element(),
+        layer().bg(dim_overlay(dim)).into_any_element(),
+        layer().bg(glass(background)).into_any_element(),
+      ]
+    });
     div()
+      .relative()
       .size_full()
       .flex()
       .flex_col()
@@ -329,10 +355,9 @@ impl Workspace {
       } else {
         colors.border
       })
-      .bg(background)
-      .when(!zoomed, |card| {
-        card.relative().child(self.measure_pane(address))
-      })
+      .when(layers.is_none(), |card| card.bg(background))
+      .children(layers.into_iter().flatten())
+      .when(!zoomed, |card| card.child(self.measure_pane(address)))
       .child(header)
       .child(
         div()
