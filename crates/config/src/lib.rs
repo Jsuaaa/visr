@@ -124,9 +124,10 @@ impl Config {
     let (keys, mut messages) =
       Keymap::from_names(&raw.keys, &user_keys, quit_ignored, platform_keys)?;
     let wallpaper = raw.wallpaper.map(|raw| {
-      let dim = raw.dim.unwrap_or(0.0);
+      // NaN is valid TOML and survives `clamp`, so it is replaced first.
+      let dim = raw.dim.filter(|dim| !dim.is_nan()).unwrap_or(0.0);
       let clamped = dim.clamp(-1.0, 1.0);
-      if clamped != dim {
+      if raw.dim.is_some_and(f32::is_nan) || clamped != dim {
         messages.push(format!(
           "wallpaper.dim must be between -1 and 1; using {clamped}"
         ));
@@ -638,6 +639,13 @@ mod tests {
   fn wallpaper_dim_out_of_range_is_clamped_and_reported() {
     let config = Config::parse("[wallpaper]\nimage = \"/a.png\"\ndim = 3.0\n").expect("valid");
     assert_eq!(config.wallpaper.expect("set").dim, 1.0);
+    assert!(config.messages.iter().any(|m| m.contains("wallpaper.dim")));
+  }
+
+  #[test]
+  fn wallpaper_dim_nan_is_reported_and_becomes_zero() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a.png\"\ndim = nan\n").expect("valid");
+    assert_eq!(config.wallpaper.expect("set").dim, 0.0);
     assert!(config.messages.iter().any(|m| m.contains("wallpaper.dim")));
   }
 

@@ -34,7 +34,7 @@ own.
 
 ### The appearance panel
 
-Appearance (the `open_appearance` shortcut, `cmd-,` on macOS and `ctrl-,` elsewhere, also in the app
+Appearance (the `open_appearance` shortcut, `cmd-,` on macOS and `ctrl-shift-,` elsewhere, also in the app
 menu on macOS and in the toolbar's menu) changes all of this without editing a file. It lists
 "Match system" and every theme it finds, edits nine colors (the background and sidebar, text,
 muted text, the focused pane edge, the accent, and the terminal's text, background, cursor and
