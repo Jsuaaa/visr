@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Set a wallpaper in `config.toml` with a `[wallpaper]` table: image, dim, blur and whether it shows behind the sidebar
+
 ## [0.2.0] - 2026-11-26
 
 ### Added

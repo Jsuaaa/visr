@@ -33,6 +33,8 @@ pub struct Config {
   pub font: FontConfig,
   pub theme: ThemeChoice,
   pub keys: Keymap,
+  /// The image drawn behind the window, when `config.toml` has a `[wallpaper]` table.
+  pub wallpaper: Option<Wallpaper>,
   /// What was left out of the file, ready to show to the person. Empty when all of it applied.
   pub messages: Vec<String>,
 }
@@ -55,6 +57,25 @@ pub struct FontConfig {
   pub line_height: f32,
 }
 
+/// The wallpaper drawn behind the window. `dim` runs from -1 (lighter) to 1 (darker).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wallpaper {
+  pub image: PathBuf,
+  pub dim: f32,
+  pub blur: bool,
+  pub behind_sidebar: bool,
+}
+
+/// The `[wallpaper]` table as written; missing keys take the defaults in `Config::parse`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWallpaper {
+  image: PathBuf,
+  dim: Option<f32>,
+  blur: Option<bool>,
+  behind_sidebar: Option<bool>,
+}
+
 /// The merged TOML as read, before bindings are checked.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +83,7 @@ struct RawConfig {
   font: FontConfig,
   theme: Option<String>,
   keys: BTreeMap<String, String>,
+  wallpaper: Option<RawWallpaper>,
 }
 
 impl Config {
@@ -95,11 +117,28 @@ impl Config {
     let raw: RawConfig = Value::Table(merged)
       .try_into()
       .map_err(|error| ConfigError(error.to_string()))?;
-    let (keys, messages) = Keymap::from_names(&raw.keys, &user_keys, quit_ignored, platform_keys)?;
+    let (keys, mut messages) =
+      Keymap::from_names(&raw.keys, &user_keys, quit_ignored, platform_keys)?;
+    let wallpaper = raw.wallpaper.map(|raw| {
+      let dim = raw.dim.unwrap_or(0.0);
+      let clamped = dim.clamp(-1.0, 1.0);
+      if clamped != dim {
+        messages.push(format!(
+          "wallpaper.dim must be between -1 and 1; using {clamped}"
+        ));
+      }
+      Wallpaper {
+        image: raw.image,
+        dim: clamped,
+        blur: raw.blur.unwrap_or(false),
+        behind_sidebar: raw.behind_sidebar.unwrap_or(true),
+      }
+    });
     Ok(Self {
       font: raw.font,
       theme: raw.theme.map_or(ThemeChoice::System, ThemeChoice::Named),
       keys,
+      wallpaper,
       messages,
     })
   }
@@ -108,6 +147,10 @@ impl Config {
   pub fn load(path: &Path) -> Result<Self, ConfigError> {
     match std::fs::read_to_string(path) {
       Ok(text) => Self::parse(&text).map(|mut config| {
+        if let (Some(wallpaper), Some(folder)) = (&mut config.wallpaper, path.parent()) {
+          // A relative image path is read from the config's own folder, so the file moves with it.
+          wallpaper.image = folder.join(&wallpaper.image);
+        }
         for message in &mut config.messages {
           *message = format!("In {}, {message}", path.display());
         }
@@ -511,6 +554,50 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn no_wallpaper_table_means_no_wallpaper() {
+    assert_eq!(Config::parse("").expect("valid").wallpaper, None);
+  }
+
+  #[test]
+  fn wallpaper_table_is_read_with_defaults() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a/b.png\"\n").expect("valid");
+    assert_eq!(
+      config.wallpaper,
+      Some(Wallpaper {
+        image: "/a/b.png".into(),
+        dim: 0.0,
+        blur: false,
+        behind_sidebar: true
+      })
+    );
+  }
+
+  #[test]
+  fn wallpaper_dim_out_of_range_is_clamped_and_reported() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a.png\"\ndim = 3.0\n").expect("valid");
+    assert_eq!(config.wallpaper.expect("set").dim, 1.0);
+    assert!(config.messages.iter().any(|m| m.contains("wallpaper.dim")));
+  }
+
+  #[test]
+  fn wallpaper_without_an_image_is_an_error() {
+    assert!(Config::parse("[wallpaper]\ndim = 0.5\n").is_err());
+  }
+
+  #[test]
+  fn relative_wallpaper_path_resolves_against_the_config_folder() {
+    let dir = std::env::temp_dir().join("visr-config-wallpaper-rel");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "[wallpaper]\nimage = \"wallpapers/x.png\"\n").expect("write");
+    let config = Config::load(&path).expect("valid");
+    assert_eq!(
+      config.wallpaper.expect("set").image,
+      dir.join("wallpapers/x.png")
+    );
+  }
 
   const DEFAULT_FILES: [(&str, &str); 2] = [
     ("macos", include_str!("../defaults/macos.toml")),

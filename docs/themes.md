@@ -107,6 +107,30 @@ The colors the terminal grids draw with. The grids use only these.
 Terminal colors are always drawn opaque. An `#rrggbbaa` value is accepted, but its alpha is
 ignored. In `[ui]`, alpha is honored.
 
+## Wallpaper
+
+An optional `[wallpaper]` table in `config.toml` (not in a theme file) draws an image behind the
+window.
+
+```toml
+[wallpaper]
+image = "wallpapers/forest.jpg"
+dim = 0.3
+blur = true
+behind_sidebar = true
+```
+
+| Key              | Default | What it does                                                           |
+| ---------------- | ------- | ---------------------------------------------------------------------- |
+| `image`          | none    | The image file. Required: a table without it is an error.              |
+| `dim`            | `0.0`   | From `-1` (lighter) to `1` (darker), to keep text readable.            |
+| `blur`           | `false` | Blurs the image.                                                       |
+| `behind_sidebar` | `true`  | Shows the image behind the sidebar too, instead of the sidebar color.  |
+
+- A relative `image` path is read from the folder that holds `config.toml`.
+- A `dim` outside `-1` to `1` is clamped, and Visr tells you once.
+- Unknown keys in the table are an error.
+
 ## Partial themes and errors
 
 A theme may set only some roles.
