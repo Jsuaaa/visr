@@ -2,12 +2,14 @@
 //! conversion.
 
 use std::fmt;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::RenderImage;
 use image::imageops::FilterType;
-use image::{Frame, ImageReader, Limits, RgbaImage};
+use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits, RgbaImage};
 
 /// Largest width or height we agree to decode, so a hostile file can't ask for a huge buffer.
 const MAX_DIMENSION: u32 = 16_384;
@@ -39,9 +41,8 @@ impl fmt::Display for WallpaperError {
   }
 }
 
-/// Decodes the image at `path`, downscales it and, when `blur` is on, blurs it. Blocking: run it
-/// on the background executor.
-pub(crate) fn prepare(path: &Path, blur: bool) -> Result<RgbaImage, WallpaperError> {
+/// Opens `path` as an image reader with the format guessed and our size limits set.
+fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, WallpaperError> {
   let mut limits = Limits::default();
   limits.max_image_width = Some(MAX_DIMENSION);
   limits.max_image_height = Some(MAX_DIMENSION);
@@ -52,9 +53,27 @@ pub(crate) fn prepare(path: &Path, blur: bool) -> Result<RgbaImage, WallpaperErr
     .with_guessed_format()
     .map_err(|e| WallpaperError::Read(path.to_path_buf(), e.to_string()))?;
   reader.limits(limits);
-  let decoded = reader
-    .decode()
-    .map_err(|e| WallpaperError::Decode(path.to_path_buf(), e.to_string()))?;
+  Ok(reader)
+}
+
+/// Checks that `path` is an image we would decode, from its header alone and under the same
+/// limits as `prepare`. Blocking: run it on the background executor.
+pub(crate) fn check(path: &Path) -> Result<(), WallpaperError> {
+  open(path)?
+    .into_dimensions()
+    .map(|_| ())
+    .map_err(|e| WallpaperError::Decode(path.to_path_buf(), e.to_string()))
+}
+
+/// Decodes the image at `path`, turns it upright by its EXIF orientation, downscales it and, when
+/// `blur` is on, blurs it. Blocking: run it on the background executor.
+pub(crate) fn prepare(path: &Path, blur: bool) -> Result<RgbaImage, WallpaperError> {
+  let decode_error =
+    |e: image::ImageError| WallpaperError::Decode(path.to_path_buf(), e.to_string());
+  let mut decoder = open(path)?.into_decoder().map_err(decode_error)?;
+  let orientation = decoder.orientation().map_err(decode_error)?;
+  let mut decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+  decoded.apply_orientation(orientation);
 
   let long_edge = if blur {
     BLURRED_LONG_EDGE
@@ -124,6 +143,40 @@ mod tests {
       prepare(&path, false),
       Err(WallpaperError::Decode(..))
     ));
+  }
+
+  #[test]
+  fn check_accepts_a_png_and_rejects_other_files() {
+    assert!(check(&png("check-ok", 4, 4)).is_ok());
+    let path = png("check-junk", 1, 1);
+    std::fs::write(&path, b"not an image").expect("write junk");
+    let error = check(&path).expect_err("not an image");
+    assert!(matches!(error, WallpaperError::Decode(..)));
+  }
+
+  /// A JPEG with an EXIF orientation of 6 (turn 90 degrees clockwise to show it upright).
+  fn rotated_jpeg(width: u32, height: u32) -> PathBuf {
+    let path = png("exif", 1, 1).with_file_name("rotated.jpg");
+    image::RgbImage::new(width, height)
+      .save(&path)
+      .expect("write jpeg");
+    let jpeg = std::fs::read(&path).expect("read jpeg");
+    let exif: &[u8] = &[
+      b'E', b'x', b'i', b'f', 0, 0, b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0,
+      1, 0, 6, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&(exif.len() as u16 + 2).to_be_bytes());
+    out.extend_from_slice(exif);
+    out.extend_from_slice(&jpeg[2..]);
+    std::fs::write(&path, out).expect("write jpeg with exif");
+    path
+  }
+
+  #[test]
+  fn prepare_turns_a_rotated_photo_upright() {
+    let pixels = prepare(&rotated_jpeg(40, 20), false).expect("decodes");
+    assert_eq!(pixels.dimensions(), (20, 40));
   }
 
   #[test]

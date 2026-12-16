@@ -9,7 +9,7 @@ use theme::Theme;
 
 /// Changes made in memory that are not in a file yet. Kept together so a slider moved right after
 /// a color still writes both.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Pending {
   /// A style picked from the list.
   pub(super) choice: Option<ThemeChoice>,
@@ -32,6 +32,19 @@ impl Pending {
     }
     if let Some(wallpaper) = &self.wallpaper {
       config.wallpaper = wallpaper.clone();
+    }
+  }
+
+  /// Takes back changes whose write failed, so the next write retries them. What was edited since
+  /// wins: a style pick and edited colors replace each other, so `failed`'s are kept only when
+  /// neither was touched again.
+  pub(super) fn restore(&mut self, failed: Pending) {
+    if self.choice.is_none() && self.theme.is_none() {
+      self.choice = failed.choice;
+      self.theme = failed.theme;
+    }
+    if self.wallpaper.is_none() {
+      self.wallpaper = failed.wallpaper;
     }
   }
 
@@ -135,9 +148,11 @@ pub(super) fn copy_image(source: &Path, destination: &Path) -> Result<(), String
   copy().map_err(|error| save_failure(destination, error))
 }
 
-/// Writes `text` to a sibling file and moves it into place, so the config watcher and a theme
+/// Writes `text` to a sibling file and moves it into place (at the target of a symlink), so the config watcher and a theme
 /// reload never read half a file.
 fn save(path: &Path, text: &str) -> Result<(), String> {
+  // A symlinked file (a dotfiles repo) is written through, not replaced by a regular file.
+  let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
   let write = || -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
       std::fs::create_dir_all(folder)?;
@@ -354,6 +369,54 @@ mod tests {
     assert!(text.starts_with("theme = \"ember\" # warm\n"), "{text}");
     let loaded = Config::load(&config).expect("loads").wallpaper;
     assert_eq!(loaded, Some(wallpaper));
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_failed_write_comes_back_without_overwriting_newer_edits() {
+    let wallpaper = |dim| Wallpaper {
+      image: PathBuf::from("/a.jpg"),
+      dim,
+      blur: false,
+      behind_sidebar: true,
+    };
+    let failed = Pending {
+      theme: Some(edited_theme()),
+      wallpaper: Some(Some(wallpaper(0.1))),
+      ..Pending::default()
+    };
+    let mut pending = Pending::default();
+    pending.restore(failed.clone());
+    assert_eq!(pending, failed);
+
+    // A style picked since replaces the failed colors; a newer wallpaper beats the failed one.
+    let mut pending = Pending {
+      choice: Some(ThemeChoice::Named("ember".into())),
+      wallpaper: Some(Some(wallpaper(0.9))),
+      ..Pending::default()
+    };
+    pending.restore(failed);
+    assert_eq!(pending.theme, None);
+    assert_eq!(pending.choice, Some(ThemeChoice::Named("ember".into())));
+    assert_eq!(pending.wallpaper, Some(Some(wallpaper(0.9))));
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn saving_writes_through_a_symlink() {
+    let dir = temp_dir("save-symlink");
+    let target = dir.join("dotfiles-config.toml");
+    let link = dir.join("config.toml");
+    std::fs::write(&target, "old").expect("write");
+    std::os::unix::fs::symlink(&target, &link).expect("link");
+    save(&link, "new").expect("saves");
+    assert!(
+      std::fs::symlink_metadata(&link)
+        .expect("meta")
+        .file_type()
+        .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&target).expect("target"), "new");
     let _ = std::fs::remove_dir_all(&dir);
   }
 

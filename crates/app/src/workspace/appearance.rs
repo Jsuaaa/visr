@@ -468,7 +468,10 @@ impl Workspace {
       let copy = config::wallpapers_dir().join(copied_wallpaper_name(&source, seconds));
       let copied = cx
         .background_executor()
-        .spawn(async move { copy_image(&source, &copy).map(|()| copy) })
+        .spawn(async move {
+          wallpaper::check(&source).map_err(|error| error.to_string())?;
+          copy_image(&source, &copy).map(|()| copy)
+        })
         .await;
       let _ = this.update(cx, |workspace, cx| match copied {
         Ok(image) => workspace.use_wallpaper(image, cx),
@@ -511,6 +514,7 @@ impl Workspace {
       return;
     }
     let pending = std::mem::take(&mut self.appearance_pending);
+    let failed = pending.clone();
     let active = self.config.theme.clone();
     self._appearance_write = Some(cx.spawn(async move |this, cx| {
       let written = cx
@@ -537,7 +541,13 @@ impl Workspace {
               workspace.config.theme = choice;
             }
           }
-          Err(message) => workspace.appearance_notice = Some(message.into()),
+          // The next edit writes it again; retrying here would loop on a file that keeps failing.
+          Err(message) => {
+            workspace.appearance_pending.restore(failed);
+            workspace.appearance_notice = Some(message.into());
+            cx.notify();
+            return;
+          }
         }
         workspace.write_appearance(cx);
         cx.notify();
@@ -568,7 +578,6 @@ pub(super) fn dim_label(dim: f32) -> String {
   }
 }
 
-#[cfg(test)]
 #[cfg(test)]
 mod tests {
   use super::*;
