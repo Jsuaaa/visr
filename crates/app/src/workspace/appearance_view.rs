@@ -80,6 +80,27 @@ fn note(text: &'static str, colors: Colors) -> Div {
     .child(text)
 }
 
+/// One direct child of the scrolling body, and whether the keyboard is in it. GPUI scrolls a
+/// focused element into view only as a child of the scroll container, so the sections hand over
+/// their rows flat instead of nested in a div each.
+struct Row {
+  element: AnyElement,
+  focused: bool,
+}
+
+impl Row {
+  fn new(element: impl IntoElement, focused: bool) -> Self {
+    Self {
+      element: element.into_any_element(),
+      focused,
+    }
+  }
+
+  fn plain(element: impl IntoElement) -> Self {
+    Self::new(element, false)
+  }
+}
+
 impl Workspace {
   /// The panel while it is open or sliding. It slides in from the right edge and fades with it.
   pub(super) fn render_appearance(
@@ -108,16 +129,27 @@ impl Workspace {
       .h(px(PANE_HEADER_HEIGHT + 8.0))
       .child(div().text_size(px(14.0)).child("Appearance"))
       .child(close);
+    let mut rows = self.render_styles(panel, colors, window, cx);
+    rows.extend(self.render_colors(panel, colors, window, cx));
+    rows.extend(self.render_wallpaper(panel, colors, window, cx));
+    // Tab moves the keyboard to a row that may be past the fold. This runs when it lands on a new
+    // row, not every frame, so the wheel still scrolls freely while a row keeps the keyboard.
+    match rows.iter().position(|row| row.focused) {
+      Some(index) if panel.scrolled_to.replace(Some(index)) != Some(index) => {
+        panel.scroll.scroll_to_item(index);
+      }
+      Some(_) => {}
+      None => panel.scrolled_to.set(None),
+    }
     let body = div()
       .id("appearance-scroll")
       .flex_1()
       .min_h_0()
       .overflow_y_scroll()
+      .track_scroll(&panel.scroll)
       .px_2()
       .pb_3()
-      .child(self.render_styles(panel, colors, window, cx))
-      .child(self.render_colors(panel, colors, window, cx))
-      .child(self.render_wallpaper(panel, colors, window, cx));
+      .children(rows.into_iter().map(|row| row.element));
     Some(
       div()
         .id("appearance-panel")
@@ -159,12 +191,10 @@ impl Workspace {
     colors: Colors,
     window: &Window,
     cx: &mut Context<Self>,
-  ) -> AnyElement {
+  ) -> Vec<Row> {
+    let title = Row::plain(section_title("Style", colors));
     let Some(styles) = &panel.styles else {
-      return div()
-        .child(section_title("Style", colors))
-        .child(note("Loading styles…", colors))
-        .into_any_element();
+      return vec![title, Row::plain(note("Loading styles…", colors))];
     };
     let choices = std::iter::once(("Match system".to_string(), ThemeChoice::System)).chain(
       styles
@@ -172,12 +202,13 @@ impl Workspace {
         .iter()
         .map(|name| (style_label(name), ThemeChoice::Named(name.clone()))),
     );
-    div()
-      .child(section_title("Style", colors))
-      .children(choices.zip(&styles.handles).enumerate().map(
-        |(index, ((label, choice), handle))| {
+    let choices =
+      choices
+        .zip(&styles.handles)
+        .enumerate()
+        .map(|(index, ((label, choice), handle))| {
           let selected = self.config.theme == choice;
-          option_row(
+          let row = option_row(
             ("appearance-style", index),
             handle,
             selected,
@@ -194,10 +225,10 @@ impl Workspace {
           .child(label)
           .on_click(cx.listener(move |workspace, _, window, cx| {
             workspace.pick_style(choice.clone(), window, cx);
-          }))
-        },
-      ))
-      .into_any_element()
+          }));
+          Row::new(row, handle.is_focused(window))
+        });
+    std::iter::once(title).chain(choices).collect()
   }
 
   fn render_colors(
@@ -206,57 +237,60 @@ impl Workspace {
     colors: Colors,
     window: &Window,
     cx: &mut Context<Self>,
-  ) -> AnyElement {
+  ) -> Vec<Row> {
     let Some(theme) = &panel.theme else {
-      return div().into_any_element();
+      return Vec::new();
     };
     let this = cx.entity();
-    div()
-      .child(section_title("Colors", colors))
-      .children(Role::ALL.into_iter().map(|role| {
-        let color = role.color(theme);
-        let editing = panel.editing.as_ref().filter(|edit| edit.role == role);
-        let row = option_row(
-          ("appearance-color", role.index()),
-          &panel.handles.colors[role.index()],
-          editing.is_some(),
-          colors,
-          window,
-        )
-        .child(
-          div()
-            .size(px(MARK_SIZE))
-            .flex_none()
-            .rounded_sm()
-            .border_1()
-            .border_color(colors.border)
-            .bg(ui::colors::hsla(color)),
-        )
-        .child(div().flex_1().child(role.label()))
-        .child(
-          div()
-            .text_size(px(12.0))
-            .text_color(colors.text_muted)
-            .child(theme::hex(color)),
-        )
-        .on_click(cx.listener(move |workspace, _, window, cx| {
-          workspace.toggle_color(role, window, cx);
-        }));
-        let this = this.clone();
-        div().child(row).children(editing.map(|edit| {
-          div().px_2().py_2().child(ColorPicker::new(
-            ("appearance-picker", role.index()),
-            color,
-            edit.field.clone(),
-            move |color, _, cx| {
-              this.update(cx, |workspace, cx| {
-                workspace.set_role_color(role, color, cx)
-              })
-            },
-          ))
-        }))
-      }))
-      .into_any_element()
+    let rows = Role::ALL.into_iter().map(|role| {
+      let color = role.color(theme);
+      let editing = panel.editing.as_ref().filter(|edit| edit.role == role);
+      let row = option_row(
+        ("appearance-color", role.index()),
+        &panel.handles.colors[role.index()],
+        editing.is_some(),
+        colors,
+        window,
+      )
+      .child(
+        div()
+          .size(px(MARK_SIZE))
+          .flex_none()
+          .rounded_sm()
+          .border_1()
+          .border_color(colors.border)
+          .bg(ui::colors::hsla(color)),
+      )
+      .child(div().flex_1().child(role.label()))
+      .child(
+        div()
+          .text_size(px(12.0))
+          .text_color(colors.text_muted)
+          .child(theme::hex(color)),
+      )
+      .on_click(cx.listener(move |workspace, _, window, cx| {
+        workspace.toggle_color(role, window, cx);
+      }));
+      let this = this.clone();
+      let focused = panel.handles.colors[role.index()].is_focused(window)
+        || editing.is_some_and(|edit| edit.field.read(cx).is_focused(window));
+      let element = div().child(row).children(editing.map(|edit| {
+        div().px_2().py_2().child(ColorPicker::new(
+          ("appearance-picker", role.index()),
+          color,
+          edit.field.clone(),
+          move |color, _, cx| {
+            this.update(cx, |workspace, cx| {
+              workspace.set_role_color(role, color, cx)
+            })
+          },
+        ))
+      }));
+      Row::new(element, focused)
+    });
+    std::iter::once(Row::plain(section_title("Colors", colors)))
+      .chain(rows)
+      .collect()
   }
 
   fn render_wallpaper(
@@ -265,7 +299,7 @@ impl Workspace {
     colors: Colors,
     window: &Window,
     cx: &mut Context<Self>,
-  ) -> AnyElement {
+  ) -> Vec<Row> {
     let handles = &panel.handles;
     let wallpaper = self.config.wallpaper.as_ref();
     let this = cx.entity();
@@ -292,8 +326,8 @@ impl Workspace {
       let dim_this = this.clone();
       let blur_this = this.clone();
       let sidebar_this = this.clone();
-      div()
-        .child(
+      [
+        Row::plain(
           div()
             .px_2()
             .pt_2()
@@ -306,8 +340,8 @@ impl Workspace {
                 .text_color(colors.text_muted)
                 .child(dim_label(wallpaper.dim)),
             ),
-        )
-        .child(
+        ),
+        Row::new(
           div().px_2().child(
             Slider::new(
               "appearance-dim",
@@ -318,8 +352,9 @@ impl Workspace {
             )
             .track_focus(&handles.dim),
           ),
-        )
-        .child(
+          handles.dim.is_focused(window),
+        ),
+        Row::plain(
           div()
             .px_2()
             .flex()
@@ -328,8 +363,8 @@ impl Workspace {
             .text_color(colors.text_muted)
             .child("Lighter")
             .child("Darker"),
-        )
-        .child(
+        ),
+        Row::new(
           div().px_2().pt_2().child(
             Checkbox::new(
               "appearance-blur",
@@ -339,8 +374,9 @@ impl Workspace {
             )
             .track_focus(&handles.blur),
           ),
-        )
-        .child(
+          handles.blur.is_focused(window),
+        ),
+        Row::new(
           div().px_2().child(
             Checkbox::new(
               "appearance-sidebar",
@@ -352,27 +388,36 @@ impl Workspace {
             )
             .track_focus(&handles.sidebar),
           ),
-        )
+          handles.sidebar.is_focused(window),
+        ),
+      ]
     });
-    div()
-      .child(section_title("Wallpaper", colors))
-      .child(div().px_2().flex().gap_2().child(choose).children(remove))
-      .children(name.map(|name| {
+    let buttons = Row::new(
+      div().px_2().flex().gap_2().child(choose).children(remove),
+      handles.choose.is_focused(window) || handles.remove.is_focused(window),
+    );
+    let name = name.map(|name| {
+      Row::plain(
         div()
           .px_2()
           .pt_2()
           .truncate()
           .text_size(px(12.0))
           .text_color(colors.text_muted)
-          .child(name.to_string())
-      }))
-      .children(controls)
-      .when(wallpaper.is_none(), |section| {
-        section.child(note(
-          "Pick an image from your computer to draw behind the window.",
-          colors,
-        ))
-      })
-      .into_any_element()
+          .child(name.to_string()),
+      )
+    });
+    let hint = wallpaper.is_none().then(|| {
+      Row::plain(note(
+        "Pick an image from your computer to draw behind the window.",
+        colors,
+      ))
+    });
+    std::iter::once(Row::plain(section_title("Wallpaper", colors)))
+      .chain([buttons])
+      .chain(name)
+      .chain(controls.into_iter().flatten())
+      .chain(hint)
+      .collect()
   }
 }

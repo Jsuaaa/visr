@@ -3,6 +3,7 @@
 //! A change shows at once, in memory, and is written to disk a moment later off the UI thread.
 //! Drawing the panel is in `appearance_view`.
 
+use std::cell::Cell;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
@@ -157,6 +158,10 @@ pub(super) struct AppearancePanel {
   pub(super) theme: Option<Theme>,
   pub(super) editing: Option<ColorEdit>,
   pub(super) handles: Handles,
+  /// The scrolling part of the panel.
+  pub(super) scroll: ScrollHandle,
+  /// The row the scroll was last moved to, so it moves once per row the keyboard lands on.
+  pub(super) scrolled_to: Cell<Option<usize>>,
   /// The look at the themes folder and the active theme.
   _load: Option<Task<()>>,
 }
@@ -228,6 +233,8 @@ impl Workspace {
       theme: None,
       editing: None,
       handles: Handles::new(cx),
+      scroll: ScrollHandle::new(),
+      scrolled_to: Cell::new(None),
       _load: Some(load),
     });
     cx.notify();
