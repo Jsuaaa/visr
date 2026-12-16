@@ -9,6 +9,10 @@ use serde::Deserialize;
 use theme::{Appearance, Theme};
 use toml::{Table, Value};
 
+mod edit;
+
+pub use edit::{set_theme, set_wallpaper};
+
 const COMMON_DEFAULTS: &str = include_str!("../defaults/common.toml");
 #[cfg(target_os = "macos")]
 const PLATFORM_DEFAULTS: &str = include_str!("../defaults/macos.toml");
@@ -178,6 +182,34 @@ pub fn config_path() -> PathBuf {
 /// The folder of the user's themes: `themes/` next to the config file.
 pub fn themes_dir() -> PathBuf {
   config_path().with_file_name("themes")
+}
+
+/// The folder of the user's wallpaper copies: `wallpapers/` next to the config file.
+pub fn wallpapers_dir() -> PathBuf {
+  config_path().with_file_name("wallpapers")
+}
+
+/// Every theme name the person can pick: the built-ins plus the `*.toml` files in `themes_dir`,
+/// sorted and without repeats. A folder that can't be read adds nothing.
+pub fn theme_names(themes_dir: &Path) -> Vec<String> {
+  let mut names: Vec<String> = theme::builtin_names()
+    .iter()
+    .map(|name| (*name).to_owned())
+    .collect();
+  let files = std::fs::read_dir(themes_dir)
+    .into_iter()
+    .flatten()
+    .flatten();
+  names.extend(files.filter_map(|entry| {
+    let path = entry.path();
+    if path.extension()? != "toml" {
+      return None;
+    }
+    path.file_stem()?.to_str().map(str::to_owned)
+  }));
+  names.sort();
+  names.dedup();
+  names
 }
 
 /// A theme ready to draw with, and what the person should be told about how it was found.
@@ -554,6 +586,31 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn theme_names_lists_builtins_and_user_files() {
+    let dir = std::env::temp_dir().join("visr-config-theme-names");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(dir.join("mine.toml"), "").expect("write");
+    std::fs::write(dir.join("default.toml"), "").expect("write");
+    std::fs::write(dir.join("notes.txt"), "").expect("write");
+    let names = theme_names(&dir);
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(names.contains(&"mine".to_owned()));
+    assert!(!names.contains(&"notes".to_owned()));
+    assert_eq!(names.iter().filter(|name| *name == "default").count(), 1);
+    assert!(
+      theme::builtin_names()
+        .iter()
+        .all(|built_in| names.iter().any(|n| n == built_in))
+    );
+  }
+
+  #[test]
+  fn theme_names_without_a_folder_is_just_the_builtins() {
+    let names = theme_names(Path::new("/definitely/not/here"));
+    assert_eq!(names.len(), theme::builtin_names().len());
+  }
 
   #[test]
   fn no_wallpaper_table_means_no_wallpaper() {
