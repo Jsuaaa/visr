@@ -245,8 +245,6 @@ mod tests {
     let wallpaper = Wallpaper {
       image: PathBuf::from("/a.jpg"),
       dim: 0.5,
-      blur: false,
-      behind_sidebar: true,
     };
     loaded.wallpaper = Some(wallpaper.clone());
     let none = Pending::default();
@@ -351,8 +349,6 @@ mod tests {
     let wallpaper = Wallpaper {
       image: dir.join("sea.jpg"),
       dim: 0.25,
-      blur: true,
-      behind_sidebar: false,
     };
     let pending = Pending {
       wallpaper: Some(Some(wallpaper.clone())),
@@ -377,8 +373,6 @@ mod tests {
     let wallpaper = |dim| Wallpaper {
       image: PathBuf::from("/a.jpg"),
       dim,
-      blur: false,
-      behind_sidebar: true,
     };
     let failed = Pending {
       theme: Some(edited_theme()),

@@ -136,6 +136,26 @@ impl Render for Workspace {
           .relative()
           .flex_1()
           .min_h_0()
+          // The wallpaper lives only here, behind the panes, one image for the whole area.
+          .overflow_hidden()
+          .children(wallpaper.into_iter().flat_map(|(image, dim)| {
+            [
+              img(image)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+              div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(dim_overlay(dim))
+                .into_any_element(),
+            ]
+          }))
           .child(panes)
           .child(self.measure_area())
           .children(self.render_zoom(now, cx)),
@@ -157,27 +177,8 @@ impl Render for Workspace {
       .relative()
       .flex()
       .size_full()
-      // With a wallpaper, the window has no color of its own: the image is the background.
-      .when(wallpaper.is_none(), |root| root.bg(colors.surface))
+      .bg(colors.surface)
       .text_color(colors.text)
-      .children(wallpaper.into_iter().flat_map(|(image, dim)| {
-        [
-          img(image)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-          div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(dim_overlay(dim))
-            .into_any_element(),
-        ]
-      }))
       .when(shown > 0.0, |root| {
         root.child(
           div()

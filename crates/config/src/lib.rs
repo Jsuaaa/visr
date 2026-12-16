@@ -61,13 +61,11 @@ pub struct FontConfig {
   pub line_height: f32,
 }
 
-/// The wallpaper drawn behind the window. `dim` runs from -1 (lighter) to 1 (darker).
+/// The wallpaper drawn behind the terminals. `dim` runs from -1 (lighter) to 1 (darker).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wallpaper {
   pub image: PathBuf,
   pub dim: f32,
-  pub blur: bool,
-  pub behind_sidebar: bool,
 }
 
 /// The `[wallpaper]` table as written; missing keys take the defaults in `Config::parse`.
@@ -76,6 +74,7 @@ pub struct Wallpaper {
 struct RawWallpaper {
   image: PathBuf,
   dim: Option<f32>,
+  /// Options an earlier build wrote. Read so an old file still loads, never used.
   blur: Option<bool>,
   behind_sidebar: Option<bool>,
 }
@@ -132,11 +131,14 @@ impl Config {
           "wallpaper.dim must be between -1 and 1; using {clamped}"
         ));
       }
+      if raw.blur.is_some() || raw.behind_sidebar.is_some() {
+        messages.push(
+          "wallpaper.blur and wallpaper.behind_sidebar are no longer used; remove them".into(),
+        );
+      }
       Wallpaper {
         image: raw.image,
         dim: clamped,
-        blur: raw.blur.unwrap_or(false),
-        behind_sidebar: raw.behind_sidebar.unwrap_or(true),
       }
     });
     Ok(Self {
@@ -629,9 +631,24 @@ mod tests {
       Some(Wallpaper {
         image: "/a/b.png".into(),
         dim: 0.0,
-        blur: false,
-        behind_sidebar: true
       })
+    );
+  }
+
+  #[test]
+  fn removed_wallpaper_keys_load_with_a_message() {
+    let config =
+      Config::parse("[wallpaper]\nimage = \"/a.png\"\nblur = false\nbehind_sidebar = true\n")
+        .expect("valid");
+    assert_eq!(
+      config.wallpaper.expect("set").image,
+      PathBuf::from("/a.png")
+    );
+    assert!(
+      config
+        .messages
+        .iter()
+        .any(|m| m.contains("wallpaper.blur and wallpaper.behind_sidebar are no longer used"))
     );
   }
 

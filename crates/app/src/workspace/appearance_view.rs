@@ -2,7 +2,6 @@
 //! the wallpaper, over everything else.
 
 use gpui::{Div, ElementId, Stateful};
-use ui::checkbox::Checkbox;
 use ui::color_picker::ColorPicker;
 use ui::slider::Slider;
 use ui::tokens::MIN_HIT_HEIGHT;
@@ -334,8 +333,6 @@ impl Workspace {
     let name = wallpaper.and_then(|wallpaper| wallpaper.image.file_name()?.to_str());
     let controls = wallpaper.map(|wallpaper| {
       let dim_this = this.clone();
-      let blur_this = this.clone();
-      let sidebar_this = this.clone();
       [
         Row::plain(
           div()
@@ -374,32 +371,6 @@ impl Workspace {
             .child("Lighter")
             .child("Darker"),
         ),
-        Row::new(
-          div().px_2().pt_2().child(
-            Checkbox::new(
-              "appearance-blur",
-              "Blur".into(),
-              wallpaper.blur,
-              move |blur, _, cx| blur_this.update(cx, |workspace, cx| workspace.set_blur(blur, cx)),
-            )
-            .track_focus(&handles.blur),
-          ),
-          handles.blur.is_focused(window),
-        ),
-        Row::new(
-          div().px_2().child(
-            Checkbox::new(
-              "appearance-sidebar",
-              "Show behind sidebar".into(),
-              wallpaper.behind_sidebar,
-              move |behind, _, cx| {
-                sidebar_this.update(cx, |workspace, cx| workspace.set_behind_sidebar(behind, cx))
-              },
-            )
-            .track_focus(&handles.sidebar),
-          ),
-          handles.sidebar.is_focused(window),
-        ),
       ]
     });
     let buttons = Row::new(
@@ -419,7 +390,7 @@ impl Workspace {
     });
     let hint = wallpaper.is_none().then(|| {
       Row::plain(note(
-        "Pick an image from your computer to draw behind the window.",
+        "Pick an image from your computer to draw behind the terminals.",
         colors,
       ))
     });

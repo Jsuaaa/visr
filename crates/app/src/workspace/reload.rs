@@ -32,8 +32,8 @@ impl Workspace {
     }));
   }
 
-  /// Decodes the configured wallpaper off the UI thread. It does nothing when the image and blur
-  /// are what is already loaded, and clears the wallpaper when the config has none. The old image
+  /// Decodes the configured wallpaper off the UI thread. It does nothing when the image is what
+  /// is already loaded, and clears the wallpaper when the config has none. The old image
   /// stays up until the new one is ready, so changing it never flashes the plain background.
   pub(super) fn load_wallpaper(&mut self, cx: &mut Context<Self>) {
     let Some(wallpaper) = &self.config.wallpaper else {
@@ -43,16 +43,15 @@ impl Workspace {
       self._wallpaper_load = None;
       return;
     };
-    let source = (wallpaper.image.clone(), wallpaper.blur);
-    if self.wallpaper_source.as_ref() == Some(&source) {
+    let path = wallpaper.image.clone();
+    if self.wallpaper_source.as_ref() == Some(&path) {
       return;
     }
-    self.wallpaper_source = Some(source.clone());
-    let (path, blur) = source;
+    self.wallpaper_source = Some(path.clone());
     self._wallpaper_load = Some(cx.spawn(async move |this, cx| {
       let prepared = cx
         .background_executor()
-        .spawn(async move { wallpaper::prepare(&path, blur) })
+        .spawn(async move { wallpaper::prepare(&path) })
         .await;
       let _ = this.update(cx, |workspace, cx| {
         match prepared {

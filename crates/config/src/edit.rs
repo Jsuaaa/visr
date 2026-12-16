@@ -14,7 +14,7 @@ pub fn set_theme(text: &str, choice: &ThemeChoice) -> Result<String, ConfigError
   Ok(doc.to_string())
 }
 
-/// Writes the `[wallpaper]` table with all four keys, or removes it for `None`. Other keys,
+/// Writes the `[wallpaper]` table with its two keys, dropping any other key left by an older build, or removes it for `None`. Other keys,
 /// comments and layout stay as they were.
 pub fn set_wallpaper(text: &str, wallpaper: Option<&Wallpaper>) -> Result<String, ConfigError> {
   let mut doc = parse(text)?;
@@ -34,8 +34,7 @@ pub fn set_wallpaper(text: &str, wallpaper: Option<&Wallpaper>) -> Result<String
     wallpaper.image.to_string_lossy().as_ref().into(),
   );
   set_value(table, "dim", rounded(wallpaper.dim).into());
-  set_value(table, "blur", wallpaper.blur.into());
-  set_value(table, "behind_sidebar", wallpaper.behind_sidebar.into());
+  table.retain(|key, _| matches!(key, "image" | "dim"));
   Ok(doc.to_string())
 }
 
@@ -141,8 +140,6 @@ mod tests {
     let w = Wallpaper {
       image: "/p/sea.jpg".into(),
       dim: 0.4,
-      blur: true,
-      behind_sidebar: false,
     };
     let out = set_wallpaper(HAND_WRITTEN, Some(&w)).expect("valid");
     assert!(out.starts_with("# my settings\ntheme = \"default\" # pinned\n"));
@@ -151,18 +148,31 @@ mod tests {
   }
 
   #[test]
+  fn set_wallpaper_drops_the_removed_keys() {
+    let old = "[wallpaper]\nimage = \"/a.jpg\"\ndim = 0.1\nblur = false\nbehind_sidebar = false\n";
+    let w = Wallpaper {
+      image: "/a.jpg".into(),
+      dim: 0.2,
+    };
+    let out = set_wallpaper(old, Some(&w)).expect("valid");
+    assert!(
+      !out.contains("blur") && !out.contains("behind_sidebar"),
+      "{out}"
+    );
+    let config = Config::parse(&out).expect("valid");
+    assert_eq!(config.wallpaper, Some(w));
+    assert!(config.messages.is_empty());
+  }
+
+  #[test]
   fn set_wallpaper_twice_updates_the_table() {
     let a = Wallpaper {
       image: "/a.jpg".into(),
       dim: 0.1,
-      blur: false,
-      behind_sidebar: true,
     };
     let b = Wallpaper {
       image: "/b.jpg".into(),
       dim: -0.25,
-      blur: true,
-      behind_sidebar: false,
     };
     let once = set_wallpaper("", Some(&a)).expect("valid");
     let twice = set_wallpaper(&once, Some(&b)).expect("valid");
@@ -175,8 +185,6 @@ mod tests {
     let w = Wallpaper {
       image: "/p.jpg".into(),
       dim: 0.0,
-      blur: false,
-      behind_sidebar: true,
     };
     let with = set_wallpaper("", Some(&w)).expect("valid");
     assert_eq!(set_wallpaper(&with, None).expect("valid").trim(), "");
@@ -187,8 +195,6 @@ mod tests {
     let w = Wallpaper {
       image: "/p.jpg".into(),
       dim: 0.1 + 0.2,
-      blur: false,
-      behind_sidebar: true,
     };
     let out = set_wallpaper("", Some(&w)).expect("valid");
     assert!(out.contains("dim = 0.3\n"), "{out}");
@@ -199,8 +205,6 @@ mod tests {
     let w = Wallpaper {
       image: r"C:\Users\me\sea.jpg".into(),
       dim: 0.0,
-      blur: false,
-      behind_sidebar: true,
     };
     let out = set_wallpaper("", Some(&w)).expect("valid");
     assert_eq!(

@@ -15,13 +15,8 @@ use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits, RgbaImage};
 const MAX_DIMENSION: u32 = 16_384;
 /// Decoder memory budget: 512 MiB.
 const MAX_ALLOC: u64 = 512 * 1024 * 1024;
-/// Long edge of a sharp wallpaper, enough for a 4K display.
-const SHARP_LONG_EDGE: u32 = 3840;
-/// Long edge of a blurred wallpaper. Blur hides the detail, so a small image is blurred and
-/// stretched by the GPU, which is far cheaper than blurring a large one.
-const BLURRED_LONG_EDGE: u32 = 960;
-/// Gaussian sigma applied to the small image when blur is on.
-const BLUR_SIGMA: f32 = 24.0;
+/// Long edge of the decoded wallpaper, enough for a 4K display.
+const LONG_EDGE: u32 = 3840;
 
 /// Why the wallpaper couldn't be loaded. Each variant carries the file and the reason.
 #[derive(Debug)]
@@ -65,9 +60,9 @@ pub(crate) fn check(path: &Path) -> Result<(), WallpaperError> {
     .map_err(|e| WallpaperError::Decode(path.to_path_buf(), e.to_string()))
 }
 
-/// Decodes the image at `path`, turns it upright by its EXIF orientation, downscales it and, when
-/// `blur` is on, blurs it. Blocking: run it on the background executor.
-pub(crate) fn prepare(path: &Path, blur: bool) -> Result<RgbaImage, WallpaperError> {
+/// Decodes the image at `path`, turns it upright by its EXIF orientation and downscales it.
+/// Blocking: run it on the background executor.
+pub(crate) fn prepare(path: &Path) -> Result<RgbaImage, WallpaperError> {
   let decode_error =
     |e: image::ImageError| WallpaperError::Decode(path.to_path_buf(), e.to_string());
   let mut decoder = open(path)?.into_decoder().map_err(decode_error)?;
@@ -75,20 +70,10 @@ pub(crate) fn prepare(path: &Path, blur: bool) -> Result<RgbaImage, WallpaperErr
   let mut decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
   decoded.apply_orientation(orientation);
 
-  let long_edge = if blur {
-    BLURRED_LONG_EDGE
-  } else {
-    SHARP_LONG_EDGE
-  };
-  let sized = if decoded.width().max(decoded.height()) > long_edge {
-    decoded.resize(long_edge, long_edge, FilterType::Triangle)
+  let sized = if decoded.width().max(decoded.height()) > LONG_EDGE {
+    decoded.resize(LONG_EDGE, LONG_EDGE, FilterType::Triangle)
   } else {
     decoded
-  };
-  let sized = if blur {
-    sized.fast_blur(BLUR_SIGMA)
-  } else {
-    sized
   };
   Ok(sized.into_rgba8())
 }
@@ -118,31 +103,22 @@ mod tests {
 
   #[test]
   fn prepare_reads_a_small_png() {
-    let pixels = prepare(&png("small", 64, 32), false).expect("decodes");
+    let pixels = prepare(&png("small", 64, 32)).expect("decodes");
     assert_eq!(pixels.dimensions(), (64, 32));
   }
 
   #[test]
   fn prepare_downscales_large_images() {
-    let pixels = prepare(&png("large", 5000, 2000), false).expect("decodes");
+    let pixels = prepare(&png("large", 5000, 2000)).expect("decodes");
     assert_eq!(pixels.width(), 3840);
     assert_eq!(pixels.height(), 1536);
-  }
-
-  #[test]
-  fn prepare_blurred_is_small() {
-    let pixels = prepare(&png("blur", 2000, 1000), true).expect("decodes");
-    assert_eq!(pixels.dimensions(), (960, 480));
   }
 
   #[test]
   fn prepare_rejects_non_image() {
     let path = png("junk", 1, 1);
     std::fs::write(&path, b"not an image").expect("write junk");
-    assert!(matches!(
-      prepare(&path, false),
-      Err(WallpaperError::Decode(..))
-    ));
+    assert!(matches!(prepare(&path), Err(WallpaperError::Decode(..))));
   }
 
   #[test]
@@ -175,14 +151,14 @@ mod tests {
 
   #[test]
   fn prepare_turns_a_rotated_photo_upright() {
-    let pixels = prepare(&rotated_jpeg(40, 20), false).expect("decodes");
+    let pixels = prepare(&rotated_jpeg(40, 20)).expect("decodes");
     assert_eq!(pixels.dimensions(), (20, 40));
   }
 
   #[test]
   fn prepare_reports_a_missing_file() {
     let path = std::env::temp_dir().join("visr-wallpaper-missing.png");
-    let err = prepare(&path, false).expect_err("missing");
+    let err = prepare(&path).expect_err("missing");
     assert!(matches!(err, WallpaperError::Read(..)));
     assert!(
       err

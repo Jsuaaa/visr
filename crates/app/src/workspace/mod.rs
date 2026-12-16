@@ -171,9 +171,9 @@ pub(crate) struct Workspace {
   theme_notice: Option<SharedString>,
   /// The configured wallpaper, decoded and ready to draw; `None` while loading or when it failed.
   wallpaper: Option<Arc<RenderImage>>,
-  /// The image path and blur `wallpaper` was last loaded for, so an unrelated config change
-  /// doesn't decode it again.
-  wallpaper_source: Option<(PathBuf, bool)>,
+  /// The image path `wallpaper` was last loaded for, so an unrelated config change doesn't decode
+  /// it again.
+  wallpaper_source: Option<PathBuf>,
   /// Why the wallpaper couldn't be loaded, as a full sentence.
   wallpaper_error: Option<SharedString>,
   /// The wallpaper being decoded; a newer one replaces it.

@@ -120,8 +120,6 @@ pub(super) struct Handles {
   pub(super) choose: FocusHandle,
   pub(super) remove: FocusHandle,
   pub(super) dim: FocusHandle,
-  pub(super) blur: FocusHandle,
-  pub(super) sidebar: FocusHandle,
 }
 
 impl Handles {
@@ -132,8 +130,6 @@ impl Handles {
       choose: tab_stop(cx),
       remove: tab_stop(cx),
       dim: tab_stop(cx),
-      blur: tab_stop(cx),
-      sidebar: tab_stop(cx),
     }
   }
 }
@@ -429,25 +425,13 @@ impl Workspace {
     self.edit_wallpaper(DEBOUNCE, |wallpaper| wallpaper.dim = dim, cx);
   }
 
-  pub(super) fn set_blur(&mut self, blur: bool, cx: &mut Context<Self>) {
-    self.edit_wallpaper(DEBOUNCE, |wallpaper| wallpaper.blur = blur, cx);
-  }
-
-  pub(super) fn set_behind_sidebar(&mut self, behind_sidebar: bool, cx: &mut Context<Self>) {
-    self.edit_wallpaper(
-      DEBOUNCE,
-      |wallpaper| wallpaper.behind_sidebar = behind_sidebar,
-      cx,
-    );
-  }
-
   pub(super) fn remove_wallpaper(&mut self, cx: &mut Context<Self>) {
     self.config.wallpaper = None;
     self.wallpaper_changed(Duration::ZERO, cx);
   }
 
   /// Asks for an image, copies it next to `config.toml` (so the wallpaper survives the original
-  /// moving) and makes it the wallpaper, keeping the dim, blur and sidebar settings in use.
+  /// moving) and makes it the wallpaper, keeping the dim in use.
   pub(super) fn choose_wallpaper(&mut self, cx: &mut Context<Self>) {
     let picked = cx.prompt_for_paths(PathPromptOptions {
       files: true,
@@ -488,10 +472,6 @@ impl Workspace {
     self.config.wallpaper = Some(Wallpaper {
       image,
       dim: kept.as_ref().map_or(0.0, |wallpaper| wallpaper.dim),
-      blur: kept.as_ref().is_some_and(|wallpaper| wallpaper.blur),
-      behind_sidebar: kept
-        .as_ref()
-        .is_none_or(|wallpaper| wallpaper.behind_sidebar),
     });
     self.wallpaper_changed(Duration::ZERO, cx);
   }

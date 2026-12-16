@@ -39,7 +39,7 @@ menu on macOS and in the toolbar's menu) changes all of this without editing a f
 "Match system" and every theme it finds, edits nine colors (the background and sidebar, text,
 muted text, the focused pane edge, the accent, and the terminal's text, background, cursor and
 selection), and sets the wallpaper: it copies the image you choose into `wallpapers/` next to
-`config.toml`, with dim, blur and "Show behind sidebar".
+`config.toml`, with dim.
 
 Changes show at once and are saved a moment later. Wallpaper and style changes edit `config.toml`
 in place and keep its comments and other keys. Color changes are saved as a complete theme file,
@@ -127,35 +127,31 @@ ignored. In `[ui]`, alpha is honored.
 ## Wallpaper
 
 An optional `[wallpaper]` table in `config.toml` (not in a theme file) draws an image behind the
-window.
+terminals.
 
 ```toml
 [wallpaper]
 image = "wallpapers/forest.jpg"
 dim = 0.3
-blur = true
-behind_sidebar = true
 ```
 
-| Key              | Default | What it does                                                           |
-| ---------------- | ------- | ---------------------------------------------------------------------- |
-| `image`          | none    | The image file. Required: a table without it is an error.              |
-| `dim`            | `0.0`   | From `-1` (lighter) to `1` (darker), to keep text readable.            |
-| `blur`           | `false` | Blurs the image.                                                       |
-| `behind_sidebar` | `true`  | Shows the image behind the sidebar too, instead of the sidebar color.  |
+| Key     | Default | What it does                                                |
+| ------- | ------- | ----------------------------------------------------------- |
+| `image` | none    | The image file. Required: a table without it is an error.   |
+| `dim`   | `0.0`   | From `-1` (lighter) to `1` (darker), to keep text readable. |
 
 - A relative `image` path is read from the folder that holds `config.toml`.
 - A `dim` outside `-1` to `1` is clamped, and Visr tells you once.
-- Unknown keys in the table are an error.
+- Unknown keys in the table are an error. The `blur` and `behind_sidebar` keys of an earlier build
+  are still read, ignored, and reported once; remove them.
 
 ### How the image shows
 
-The image fills the window, cropped to cover it, and `dim` is drawn over it. With a wallpaper set,
-the window has no color of its own: each terminal's background is drawn at most 72% opaque, so the
-image shows through, and the sidebar and side panel show it directly. With `behind_sidebar = false`
-the sidebar is drawn in the theme's `surface` color instead. Menus, buttons and other small
-elements keep their theme colors. Text colors are not changed, so choose `dim` for the contrast
-you need.
+The image is drawn only behind the terminals: one image for the whole area where panes live,
+cropped to cover it, with `dim` drawn over it. Each terminal's background is drawn at most 72%
+opaque, so the image shows through. The sidebar, side panel, toolbar, menus and other popups keep
+their theme colors, exactly as without a wallpaper. Text colors are not changed, so choose `dim`
+for the contrast you need.
 
 ## Partial themes and errors
 
