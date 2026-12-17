@@ -110,9 +110,8 @@ impl Workspace {
       return;
     }
     self.config.theme = choice.clone();
+    // Custom's unsaved colors stay pending, so leaving it right after an edit still saves them.
     self.appearance_pending.choice = Some(choice);
-    // Edits to the old theme don't belong to the new one.
-    self.appearance_pending.theme = None;
     self.reload_theme(window, cx);
     self.schedule_appearance_write(Duration::ZERO, cx);
   }

@@ -468,7 +468,9 @@ impl Workspace {
         .await;
       let _ = this.update(cx, |workspace, cx| {
         workspace.theme_notice = notice(&config_messages, &loaded.messages);
-        let theme = workspace.appearance_pending.overlay_theme(loaded.theme);
+        let theme = workspace
+          .appearance_pending
+          .overlay_theme(&workspace.config.theme, loaded.theme);
         workspace.apply_theme(&theme, cx);
       });
     }));

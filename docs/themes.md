@@ -41,12 +41,12 @@ window, and the terminals show each change while it stays open. It lists
 "Match system", every theme it finds and Custom, and sets the wallpaper: it copies the image you
 choose into `wallpapers/` next to `config.toml`, with dim.
 
-Custom is the one style whose colors you edit there. Picking it the first time makes it a copy of
-`default`; "Based on" starts it again from any built-in theme, and asks first when that would
-replace colors you set. It edits nine colors: the background and sidebar, text, muted text, the
+Each theme shows a few of its colors beside its name. Custom is the one theme whose colors you
+edit there. Picking it the first time makes it a copy of `default`; "Based on" starts it again
+from any built-in theme, and asks first when that would replace colors you set. It edits nine colors: the background and sidebar, text, muted text, the
 focused pane edge, the accent, and the terminal's text, background, cursor and selection.
 
-Changes show at once and are saved a moment later. Wallpaper and style changes edit `config.toml`
+Changes show at once and are saved a moment later. Wallpaper and theme changes edit `config.toml`
 in place and keep its comments and other keys. Custom is saved as a complete theme file,
 `themes/custom.toml`, and `theme = "custom"` is set. Visr starts that file with the line
 `# Written by Visr's appearance panel.` and rewrites only files that begin with it: if a

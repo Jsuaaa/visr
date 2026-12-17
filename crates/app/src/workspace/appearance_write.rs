@@ -14,7 +14,7 @@ pub(super) const CUSTOM_THEME: &str = "custom";
 /// a color still writes both.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Pending {
-  /// A style picked from the list.
+  /// A theme picked from the list. Without one, saved colors make Custom the theme.
   pub(super) choice: Option<ThemeChoice>,
   /// The Custom style's colors as edited; written to `themes/custom.toml`.
   pub(super) theme: Option<Theme>,
@@ -30,11 +30,8 @@ impl Pending {
   /// Puts the unwritten changes on top of `config` as just read from disk, so a reload never
   /// shows the older file over what the person has done since.
   pub(super) fn overlay_config(&self, config: &mut Config) {
-    if let Some(choice) = &self.choice {
-      config.theme = choice.clone();
-    }
-    if self.theme.is_some() {
-      config.theme = ThemeChoice::Named(CUSTOM_THEME.to_string());
+    if let Some(choice) = self.theme_line() {
+      config.theme = choice;
     }
     if let Some(wallpaper) = &self.wallpaper {
       config.wallpaper = wallpaper.clone();
@@ -42,11 +39,13 @@ impl Pending {
   }
 
   /// Takes back changes whose write failed, so the next write retries them. What was edited since
-  /// wins: a style pick and edited colors replace each other, so `failed`'s are kept only when
+  /// wins. Colors edited since make Custom the theme, so the failed pick comes back only when
   /// neither was touched again.
   pub(super) fn restore(&mut self, failed: Pending) {
     if self.choice.is_none() && self.theme.is_none() {
       self.choice = failed.choice;
+    }
+    if self.theme.is_none() {
       self.theme = failed.theme;
     }
     if self.wallpaper.is_none() {
@@ -54,9 +53,24 @@ impl Pending {
     }
   }
 
-  /// The theme to show: the unwritten edit when there is one, else `loaded` from disk.
-  pub(super) fn overlay_theme(&self, loaded: Theme) -> Theme {
-    self.theme.clone().unwrap_or(loaded)
+  /// The theme to show for `choice`: Custom's unwritten colors when that is Custom and there are
+  /// some, else `loaded` from disk.
+  pub(super) fn overlay_theme(&self, choice: &ThemeChoice, loaded: Theme) -> Theme {
+    let custom = matches!(choice, ThemeChoice::Named(name) if name == CUSTOM_THEME);
+    match &self.theme {
+      Some(colors) if custom => colors.clone(),
+      _ => loaded,
+    }
+  }
+
+  /// What `config.toml`'s `theme` line becomes: the pick, else Custom when its colors are saved.
+  fn theme_line(&self) -> Option<ThemeChoice> {
+    self.choice.clone().or_else(|| {
+      self
+        .theme
+        .as_ref()
+        .map(|_| ThemeChoice::Named(CUSTOM_THEME.to_string()))
+    })
   }
 }
 
@@ -74,7 +88,7 @@ pub(super) fn write(
     Err(error) => return Err(save_failure(config_path, error)),
   };
   let before = text.clone();
-  let choice = if let Some(theme) = &pending.theme {
+  if let Some(theme) = &pending.theme {
     let path = themes_dir.join(format!("{CUSTOM_THEME}.toml"));
     if std::fs::read_to_string(&path).is_ok_and(|text| !theme::is_panel_owned(&text)) {
       return Err(format!(
@@ -84,11 +98,8 @@ pub(super) fn write(
       ));
     }
     save(&path, &theme::to_toml(theme, CUSTOM_THEME))?;
-    Some(ThemeChoice::Named(CUSTOM_THEME.to_string()))
-  } else {
-    pending.choice.clone()
-  };
-  if let Some(choice) = &choice {
+  }
+  if let Some(choice) = &pending.theme_line() {
     text = config::set_theme(&text, choice).map_err(|error| save_failure(config_path, error))?;
   }
   if let Some(wallpaper) = &pending.wallpaper {
@@ -198,6 +209,23 @@ mod tests {
   }
 
   #[test]
+  fn leaving_custom_right_after_an_edit_still_saves_it() {
+    let dir = temp_dir("write-leave-custom");
+    let (config, themes) = (dir.join("config.toml"), dir.join("themes"));
+    let pending = Pending {
+      choice: Some(ThemeChoice::Named("ember".into())),
+      theme: Some(edited_theme()),
+      ..Pending::default()
+    };
+    write(&pending, &config, &themes).expect("saves");
+    let file = std::fs::read_to_string(themes.join("custom.toml")).expect("theme file");
+    assert_eq!(theme::parse(&file).expect("parses").theme, edited_theme());
+    let loaded = Config::load(&config).expect("loads");
+    assert_eq!(loaded.theme, ThemeChoice::Named("ember".into()));
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
   fn a_reload_keeps_what_is_not_written_yet() {
     let mut loaded = Config::defaults();
     let wallpaper = Wallpaper {
@@ -236,12 +264,17 @@ mod tests {
     assert_eq!(config.wallpaper, None);
 
     let disk = theme::default_theme(theme::Appearance::Light).theme;
-    assert_eq!(none.overlay_theme(disk.clone()), disk);
+    let custom = ThemeChoice::Named(CUSTOM_THEME.into());
+    assert_eq!(none.overlay_theme(&custom, disk.clone()), disk);
     let pending = Pending {
       theme: Some(edited_theme()),
       ..Pending::default()
     };
-    assert_eq!(pending.overlay_theme(disk), edited_theme());
+    assert_eq!(pending.overlay_theme(&custom, disk.clone()), edited_theme());
+    assert_eq!(
+      pending.overlay_theme(&ThemeChoice::System, disk.clone()),
+      disk
+    );
   }
 
   #[test]
@@ -334,14 +367,15 @@ mod tests {
     pending.restore(failed.clone());
     assert_eq!(pending, failed);
 
-    // A style picked since replaces the failed colors; a newer wallpaper beats the failed one.
+    // A theme picked since keeps it, the failed colors are still saved, and a newer wallpaper
+    // beats the failed one.
     let mut pending = Pending {
       choice: Some(ThemeChoice::Named("ember".into())),
       wallpaper: Some(Some(wallpaper(0.9))),
       ..Pending::default()
     };
     pending.restore(failed);
-    assert_eq!(pending.theme, None);
+    assert_eq!(pending.theme, Some(edited_theme()));
     assert_eq!(pending.choice, Some(ThemeChoice::Named("ember".into())));
     assert_eq!(pending.wallpaper, Some(Some(wallpaper(0.9))));
   }

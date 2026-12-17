@@ -70,6 +70,37 @@ fn text_button(
     .child(label)
 }
 
+/// A theme's main colors in a row of small squares, so themes can be told apart before picking:
+/// the window, the terminal's background and text, the accent, then red, green and blue.
+fn swatches(theme: &theme::Theme, colors: Colors) -> Div {
+  let (ui, terminal) = (&theme.ui, &theme.terminal);
+  let shown = [
+    ui.surface,
+    terminal.background,
+    terminal.foreground,
+    ui.button_primary,
+    terminal.ansi[1],
+    terminal.ansi[2],
+    terminal.ansi[4],
+  ];
+  div()
+    .flex()
+    .flex_none()
+    .gap_1()
+    .children(shown.map(|color| swatch(color, colors)))
+}
+
+/// One color as a small square with a thin edge, so a color close to the window's still shows.
+fn swatch(color: theme::Rgba, colors: Colors) -> Div {
+  div()
+    .size(px(MARK_SIZE))
+    .flex_none()
+    .rounded_sm()
+    .border_1()
+    .border_color(colors.border)
+    .bg(ui::colors::hsla(color))
+}
+
 pub(super) fn section_title(title: &'static str, colors: Colors) -> Div {
   div()
     .px_2()
@@ -132,24 +163,46 @@ impl Settings {
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
-    let title = Row::plain(section_title("Style", colors));
+    let title = Row::plain(section_title("Theme", colors));
     let Some(styles) = &self.styles else {
-      return vec![title, Row::plain(note("Loading styles…", colors))];
+      return vec![title, Row::plain(note("Loading themes…", colors))];
+    };
+    let base = |name: &str| {
+      styles
+        .bases
+        .iter()
+        .find(|(base, _)| *base == name)
+        .map(|(_, colors)| colors)
+    };
+    let system = match system_appearance(window.appearance()) {
+      theme::Appearance::Dark => "default",
+      theme::Appearance::Light => "default_light",
     };
     let custom = ThemeChoice::Named(CUSTOM_THEME.to_string());
-    let choices = std::iter::once(("Match system".to_string(), ThemeChoice::System))
-      .chain(
-        styles
-          .names
-          .iter()
-          .map(|name| (style_label(name), ThemeChoice::Named(name.clone()))),
+    // Custom shows Default's colors until it exists, as that is what picking it makes.
+    let custom_colors = styles.custom.as_ref().or_else(|| base("default"));
+    let choices = std::iter::once((
+      "Match system".to_string(),
+      ThemeChoice::System,
+      base(system),
+    ))
+    .chain(styles.themes.iter().map(|(name, theme)| {
+      (
+        style_label(name),
+        ThemeChoice::Named(name.clone()),
+        Some(theme),
       )
-      .chain(std::iter::once(("Custom".to_string(), custom.clone())));
+    }))
+    .chain(std::iter::once((
+      "Custom".to_string(),
+      custom.clone(),
+      custom_colors,
+    )));
     let choices =
       choices
         .zip(&styles.handles)
         .enumerate()
-        .map(|(index, ((label, choice), handle))| {
+        .map(|(index, ((label, choice, theme), handle))| {
           let selected = workspace.config.theme == choice;
           let row = option_row(
             ("appearance-style", index),
@@ -165,7 +218,8 @@ impl Settings {
               .rounded_full()
               .when(selected, |dot| dot.bg(colors.button_primary)),
           )
-          .child(label);
+          .child(div().flex_1().child(label))
+          .children(theme.map(|theme| swatches(theme, colors)));
           // Custom has its own pick: the first time, it has to be made.
           let is_custom = choice == custom;
           let row = row.on_click(cx.listener(move |settings, _, _, cx| {
@@ -247,15 +301,7 @@ impl Settings {
         colors,
         window,
       )
-      .child(
-        div()
-          .size(px(MARK_SIZE))
-          .flex_none()
-          .rounded_sm()
-          .border_1()
-          .border_color(colors.border)
-          .bg(ui::colors::hsla(color)),
-      )
+      .child(swatch(color, colors))
       .child(div().flex_1().child(role.label()))
       .child(
         div()

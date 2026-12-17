@@ -55,14 +55,15 @@ pub(super) struct ColorEdit {
   _events: Subscription,
 }
 
-/// The styles the window lists, once they have been looked up, with a focus handle each.
+/// The themes the window lists, once they have been read, with a focus handle each.
 pub(super) struct Styles {
-  /// Every theme but Custom, which has a row of its own.
-  pub(super) names: Vec<String>,
-  /// "Match system" first, then one per name, then Custom.
+  /// Every theme but Custom, which has a row of its own, by name, with its colors.
+  pub(super) themes: Vec<(String, theme::Theme)>,
+  /// "Match system" first, then one per theme, then Custom.
   pub(super) handles: Vec<FocusHandle>,
-  /// Whether `themes/custom.toml` exists, so picking Custom reads it instead of starting over.
-  custom_exists: bool,
+  /// Custom's colors, `None` until `themes/custom.toml` exists. Picking Custom reads that file
+  /// when there is one, instead of starting over.
+  pub(super) custom: Option<theme::Theme>,
   /// The built-in styles Custom can start from, read once.
   pub(super) bases: Vec<(&'static str, theme::Theme)>,
   pub(super) base_handles: Vec<FocusHandle>,
@@ -187,7 +188,7 @@ impl Settings {
     let choice = entity.read(cx).config.theme.clone();
     let system = system_appearance(window.appearance());
     let load = cx.spawn(async move |this, cx| {
-      let (names, theme, bases) = cx
+      let (themes, theme, bases) = cx
         .background_executor()
         .spawn(async move {
           let dir = config::themes_dir();
@@ -195,14 +196,21 @@ impl Settings {
             .iter()
             .filter_map(|name| Some((*name, theme::builtin(name)?.theme)))
             .collect();
+          let themes = config::theme_names(&dir)
+            .into_iter()
+            .map(|name| {
+              let colors = LoadedTheme::load(&ThemeChoice::Named(name.clone()), system, &dir).theme;
+              (name, colors)
+            })
+            .collect();
           (
-            config::theme_names(&dir),
+            themes,
             LoadedTheme::load(&choice, system, &dir).theme,
             bases,
           )
         })
         .await;
-      let _ = this.update(cx, |settings, cx| settings.loaded(names, theme, bases, cx));
+      let _ = this.update(cx, |settings, cx| settings.loaded(themes, theme, bases, cx));
     });
     Self {
       workspace,
@@ -223,19 +231,21 @@ impl Settings {
 
   fn loaded(
     &mut self,
-    mut names: Vec<String>,
+    mut themes: Vec<(String, theme::Theme)>,
     theme: theme::Theme,
     bases: Vec<(&'static str, theme::Theme)>,
     cx: &mut Context<Self>,
   ) {
-    let custom_exists = names.iter().any(|name| name == CUSTOM_THEME);
-    names.retain(|name| name != CUSTOM_THEME);
-    let handles = (0..names.len() + 2).map(|_| tab_stop(cx)).collect();
+    let custom = themes
+      .iter()
+      .position(|(name, _)| name == CUSTOM_THEME)
+      .map(|index| themes.remove(index).1);
+    let handles = (0..themes.len() + 2).map(|_| tab_stop(cx)).collect();
     let base_handles = bases.iter().map(|_| tab_stop(cx)).collect();
     self.styles = Some(Styles {
-      names,
+      themes,
       handles,
-      custom_exists,
+      custom,
       bases,
       base_handles,
     });
@@ -274,11 +284,10 @@ impl Settings {
     let Some(styles) = self.styles.as_mut() else {
       return;
     };
-    if styles.custom_exists {
+    if styles.custom.is_some() {
       self.pick_style(ThemeChoice::Named(CUSTOM_THEME.to_string()), cx);
       return;
     }
-    styles.custom_exists = true;
     let colors = theme::default_theme(theme::Appearance::Dark).theme;
     self.replace_custom(colors, cx);
   }
@@ -334,7 +343,16 @@ impl Settings {
     self.editing = None;
     self.choosing_base = false;
     self.edit_workspace(cx, |workspace, cx| workspace.use_custom(colors, cx));
+    self.note_custom_colors(cx);
     cx.notify();
+  }
+
+  /// Keeps Custom's swatches in step with its colors, for when another theme is picked.
+  fn note_custom_colors(&mut self, cx: &App) {
+    let colors = self.theme(cx).cloned();
+    if let Some(styles) = self.styles.as_mut() {
+      styles.custom = colors;
+    }
   }
 
   /// The theme being edited, read from the workspace.
@@ -406,6 +424,7 @@ impl Settings {
     self.edit_workspace(cx, |workspace, cx| {
       workspace.set_role_color(role, color, cx)
     });
+    self.note_custom_colors(cx);
     self.show_hex(role, cx);
   }
 
