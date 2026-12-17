@@ -1,4 +1,4 @@
-//! Writing the appearance panel's changes: the theme file, `config.toml` and the wallpaper copy.
+//! Writing the Appearance settings' changes: the theme file, `config.toml` and the wallpaper copy.
 //! Plain functions over paths, run off the UI thread.
 
 use std::fmt::Display;
@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use config::{Config, ThemeChoice, Wallpaper};
 use theme::Theme;
 
+/// The theme the Custom style is saved as: `themes/custom.toml`.
+pub(super) const CUSTOM_THEME: &str = "custom";
+
 /// Changes made in memory that are not in a file yet. Kept together so a slider moved right after
 /// a color still writes both.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Pending {
   /// A style picked from the list.
   pub(super) choice: Option<ThemeChoice>,
-  /// The active theme as edited; written to a panel-owned file.
+  /// The Custom style's colors as edited; written to `themes/custom.toml`.
   pub(super) theme: Option<Theme>,
   /// The wallpaper table as it should be, `Some(None)` for removed.
   pub(super) wallpaper: Option<Option<Wallpaper>>,
@@ -29,6 +32,9 @@ impl Pending {
   pub(super) fn overlay_config(&self, config: &mut Config) {
     if let Some(choice) = &self.choice {
       config.theme = choice.clone();
+    }
+    if self.theme.is_some() {
+      config.theme = ThemeChoice::Named(CUSTOM_THEME.to_string());
     }
     if let Some(wallpaper) = &self.wallpaper {
       config.wallpaper = wallpaper.clone();
@@ -54,34 +60,35 @@ impl Pending {
   }
 }
 
-/// Saves `pending`. Colors go to the active theme's file when the panel wrote it, else to a new
-/// `custom` theme that `config.toml` then names; a style pick and the wallpaper go to
-/// `config.toml`. Returns the theme `config.toml` now names when it was the panel that chose it.
+/// Saves `pending`. Colors go to `themes/custom.toml`, which `config.toml` then names; a style
+/// pick and the wallpaper go to `config.toml`. A `custom.toml` the person wrote by hand is never
+/// overwritten: the save fails and says so.
 pub(super) fn write(
   pending: &Pending,
-  active: &ThemeChoice,
   config_path: &Path,
   themes_dir: &Path,
-) -> Result<Option<ThemeChoice>, String> {
+) -> Result<(), String> {
   let mut text = match std::fs::read_to_string(config_path) {
     Ok(text) => text,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
     Err(error) => return Err(save_failure(config_path, error)),
   };
   let before = text.clone();
-  let mut chosen = None;
-  if let Some(theme) = &pending.theme {
-    let name = edited_theme_name(active, themes_dir);
-    save(
-      &themes_dir.join(format!("{name}.toml")),
-      &theme::to_toml(theme, &name),
-    )?;
-    let choice = ThemeChoice::Named(name);
-    if *active != choice {
-      text = config::set_theme(&text, &choice).map_err(|error| save_failure(config_path, error))?;
-      chosen = Some(choice);
+  let choice = if let Some(theme) = &pending.theme {
+    let path = themes_dir.join(format!("{CUSTOM_THEME}.toml"));
+    if std::fs::read_to_string(&path).is_ok_and(|text| !theme::is_panel_owned(&text)) {
+      return Err(format!(
+        "Couldn't save your custom colors: {} wasn't written by Visr. Rename that file to edit \
+         Custom here.",
+        path.display()
+      ));
     }
-  } else if let Some(choice) = &pending.choice {
+    save(&path, &theme::to_toml(theme, CUSTOM_THEME))?;
+    Some(ThemeChoice::Named(CUSTOM_THEME.to_string()))
+  } else {
+    pending.choice.clone()
+  };
+  if let Some(choice) = &choice {
     text = config::set_theme(&text, choice).map_err(|error| save_failure(config_path, error))?;
   }
   if let Some(wallpaper) = &pending.wallpaper {
@@ -91,38 +98,7 @@ pub(super) fn write(
   if text != before {
     save(config_path, &text)?;
   }
-  Ok(chosen)
-}
-
-/// The theme file colors are written to: the active theme's when the panel wrote it, else a new
-/// copy named `custom` (see `custom_theme_name`).
-fn edited_theme_name(active: &ThemeChoice, themes_dir: &Path) -> String {
-  if let ThemeChoice::Named(name) = active
-    && !name.is_empty()
-    && !name.contains(['/', '\\'])
-    && !name.contains("..")
-    && std::fs::read_to_string(themes_dir.join(format!("{name}.toml")))
-      .is_ok_and(|text| theme::is_panel_owned(&text))
-  {
-    return name.clone();
-  }
-  custom_theme_name(themes_dir)
-}
-
-/// The first of `custom`, `custom_2`, `custom_3`... with no file yet. A new copy never replaces an
-/// earlier palette, whether the person wrote it or the panel did.
-fn custom_theme_name(themes_dir: &Path) -> String {
-  let mut number = 1;
-  loop {
-    let name = match number {
-      1 => "custom".to_string(),
-      _ => format!("custom_{number}"),
-    };
-    if !themes_dir.join(format!("{name}.toml")).exists() {
-      return name;
-    }
-    number += 1;
-  }
+  Ok(())
 }
 
 /// The name a chosen image gets in the wallpapers folder: its own name and extension with the
@@ -204,38 +180,20 @@ mod tests {
   }
 
   #[test]
-  fn custom_theme_name_skips_every_existing_file() {
-    let dir = temp_dir("custom-name");
-    assert_eq!(custom_theme_name(&dir), "custom");
-    std::fs::write(dir.join("custom.toml"), "[meta]\nname = \"mine\"\n").expect("write");
-    assert_eq!(custom_theme_name(&dir), "custom_2");
-    std::fs::write(
-      dir.join("custom_2.toml"),
-      format!("{}\n", theme::PANEL_HEADER),
-    )
-    .expect("write");
-    assert_eq!(custom_theme_name(&dir), "custom_3");
-    let _ = std::fs::remove_dir_all(&dir);
-  }
-
-  #[test]
-  fn editing_from_another_style_keeps_the_earlier_custom_palette() {
-    let dir = temp_dir("write-keeps-custom");
+  fn editing_again_rewrites_the_one_custom_theme() {
+    let dir = temp_dir("write-rewrites-custom");
     let (config, themes) = (dir.join("config.toml"), dir.join("themes"));
     std::fs::create_dir_all(&themes).expect("folder");
     let earlier = format!("{}\n[meta]\nname = \"custom\"\n", theme::PANEL_HEADER);
-    std::fs::write(themes.join("custom.toml"), &earlier).expect("write");
+    std::fs::write(themes.join("custom.toml"), earlier).expect("write");
     let pending = Pending {
       theme: Some(edited_theme()),
       ..Pending::default()
     };
-    let active = ThemeChoice::Named("midnight".into());
-    let chosen = write(&pending, &active, &config, &themes);
-    assert_eq!(chosen, Ok(Some(ThemeChoice::Named("custom_2".into()))));
-    assert_eq!(
-      std::fs::read_to_string(themes.join("custom.toml")).expect("kept"),
-      earlier
-    );
+    write(&pending, &config, &themes).expect("saves");
+    let file = std::fs::read_to_string(themes.join("custom.toml")).expect("theme file");
+    assert_eq!(theme::parse(&file).expect("parses").theme, edited_theme());
+    assert!(!themes.join("custom_2.toml").exists());
     let _ = std::fs::remove_dir_all(&dir);
   }
 
@@ -263,6 +221,12 @@ mod tests {
     };
     pending.overlay_config(&mut config);
     assert_eq!(config.theme, ThemeChoice::Named("ember".into()));
+    let colors = Pending {
+      theme: Some(edited_theme()),
+      ..Pending::default()
+    };
+    colors.overlay_config(&mut config);
+    assert_eq!(config.theme, ThemeChoice::Named(CUSTOM_THEME.into()));
     assert_eq!(config.wallpaper, Some(edited));
     let removed = Pending {
       wallpaper: Some(None),
@@ -298,8 +262,7 @@ mod tests {
       theme: Some(edited_theme()),
       ..Pending::default()
     };
-    let chosen = write(&pending, &ThemeChoice::System, &config, &themes).expect("saves");
-    assert_eq!(chosen, Some(ThemeChoice::Named("custom".into())));
+    write(&pending, &config, &themes).expect("saves");
     let file = std::fs::read_to_string(themes.join("custom.toml")).expect("theme file");
     assert!(theme::is_panel_owned(&file));
     assert_eq!(theme::parse(&file).expect("parses").theme, edited_theme());
@@ -310,9 +273,8 @@ mod tests {
     );
     assert!(text.contains("theme = \"custom\""), "{text}");
 
-    // Active now, the file is written again and `config.toml` stays as it is.
-    let again = write(&pending, &chosen.expect("chosen"), &config, &themes).expect("saves");
-    assert_eq!(again, None);
+    // Custom is active now: the theme file is written again and `config.toml` stays as it is.
+    write(&pending, &config, &themes).expect("saves");
     assert_eq!(std::fs::read_to_string(&config).expect("config"), text);
     let _ = std::fs::remove_dir_all(&dir);
   }
@@ -327,13 +289,8 @@ mod tests {
       theme: Some(edited_theme()),
       ..Pending::default()
     };
-    let chosen = write(
-      &pending,
-      &ThemeChoice::Named("custom".into()),
-      &config,
-      &themes,
-    );
-    assert_eq!(chosen, Ok(Some(ThemeChoice::Named("custom_2".into()))));
+    let error = write(&pending, &config, &themes).expect_err("not Visr's file");
+    assert!(error.contains("wasn't written by Visr"), "{error}");
     assert_eq!(
       std::fs::read_to_string(themes.join("custom.toml")).expect("kept"),
       "# mine\n"
@@ -354,13 +311,7 @@ mod tests {
       wallpaper: Some(Some(wallpaper.clone())),
       ..Pending::default()
     };
-    write(
-      &pending,
-      &ThemeChoice::Named("ember".into()),
-      &config,
-      &dir.join("themes"),
-    )
-    .expect("saves");
+    write(&pending, &config, &dir.join("themes")).expect("saves");
     let text = std::fs::read_to_string(&config).expect("config");
     assert!(text.starts_with("theme = \"ember\" # warm\n"), "{text}");
     let loaded = Config::load(&config).expect("loads").wallpaper;

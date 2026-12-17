@@ -38,17 +38,20 @@ The Appearance section of the Settings window (the `open_settings` shortcut, `cm
 `ctrl-shift-,` elsewhere, also in the app menu on macOS and in the toolbar's menu) changes all of
 this without editing a file. Settings opens in a window of its own that stays above Visr's
 window, and the terminals show each change while it stays open. It lists
-"Match system" and every theme it finds, edits nine colors (the background and sidebar, text,
-muted text, the focused pane edge, the accent, and the terminal's text, background, cursor and
-selection), and sets the wallpaper: it copies the image you choose into `wallpapers/` next to
-`config.toml`, with dim.
+"Match system", every theme it finds and Custom, and sets the wallpaper: it copies the image you
+choose into `wallpapers/` next to `config.toml`, with dim.
+
+Custom is the one style whose colors you edit there. Picking it the first time makes it a copy of
+`default`; "Based on" starts it again from any built-in theme, and asks first when that would
+replace colors you set. It edits nine colors: the background and sidebar, text, muted text, the
+focused pane edge, the accent, and the terminal's text, background, cursor and selection.
 
 Changes show at once and are saved a moment later. Wallpaper and style changes edit `config.toml`
-in place and keep its comments and other keys. Color changes are saved as a complete theme file,
+in place and keep its comments and other keys. Custom is saved as a complete theme file,
 `themes/custom.toml`, and `theme = "custom"` is set. Visr starts that file with the line
 `# Written by Visr's appearance panel.` and rewrites only files that begin with it: if a
-`custom.toml` you wrote exists, Visr uses `custom_2.toml`, and so on. Remove that line to keep
-a file as it is. Built-in themes are never written to disk.
+`custom.toml` you wrote exists, Visr shows it as Custom but doesn't save over it. Remove that line
+to keep a file as it is. Built-in themes are never written to disk.
 
 ## The file
 

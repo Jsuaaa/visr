@@ -11,7 +11,7 @@ use config::Wallpaper;
 use gpui::PathPromptOptions;
 use theme::{Rgba, Theme};
 
-use super::appearance_write::{copied_wallpaper_name, copy_image, write};
+use super::appearance_write::{CUSTOM_THEME, copied_wallpaper_name, copy_image, write};
 use super::*;
 
 /// How long an edit waits for a slider or a color to stop moving before it writes the file.
@@ -117,7 +117,17 @@ impl Workspace {
     self.schedule_appearance_write(Duration::ZERO, cx);
   }
 
-  /// Applies a color to the theme being edited right away and writes it a moment later.
+  /// Makes Custom the style, with `colors` as its colors, and saves it right away. Used to create
+  /// Custom and to start it again from another style.
+  pub(super) fn use_custom(&mut self, colors: Theme, cx: &mut Context<Self>) {
+    self.config.theme = ThemeChoice::Named(CUSTOM_THEME.to_string());
+    self.apply_theme(&colors, cx);
+    self.appearance_pending.choice = None;
+    self.appearance_pending.theme = Some(colors);
+    self.schedule_appearance_write(Duration::ZERO, cx);
+  }
+
+  /// Applies a color to Custom right away and writes it a moment later.
   pub(super) fn set_role_color(&mut self, role: Role, color: Rgba, cx: &mut Context<Self>) {
     let Some(mut theme) = self.theme.clone() else {
       return;
@@ -225,32 +235,15 @@ impl Workspace {
     }
     let pending = std::mem::take(&mut self.appearance_pending);
     let failed = pending.clone();
-    let active = self.config.theme.clone();
     self._appearance_write = Some(cx.spawn(async move |this, cx| {
       let written = cx
         .background_executor()
-        .spawn(async move {
-          write(
-            &pending,
-            &active,
-            &config::config_path(),
-            &config::themes_dir(),
-          )
-        })
+        .spawn(async move { write(&pending, &config::config_path(), &config::themes_dir()) })
         .await;
       let _ = this.update(cx, |workspace, cx| {
         workspace._appearance_write = None;
         match written {
-          Ok(chosen) => {
-            workspace.appearance_notice = None;
-            // The theme file just written is now the one `config.toml` names, unless the person
-            // has picked another style since.
-            if let Some(choice) = chosen
-              && workspace.appearance_pending.choice.is_none()
-            {
-              workspace.config.theme = choice;
-            }
-          }
+          Ok(()) => workspace.appearance_notice = None,
           // The next edit writes it again; retrying here would loop on a file that keeps failing.
           Err(message) => {
             workspace.appearance_pending.restore(failed);

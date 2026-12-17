@@ -7,6 +7,7 @@ use ui::slider::Slider;
 use ui::tokens::MIN_HIT_HEIGHT;
 
 use super::appearance::{DIM_RANGE, DIM_STEP, Role, dim_label, style_label};
+use super::appearance_write::CUSTOM_THEME;
 use super::settings::Settings;
 use super::*;
 
@@ -135,12 +136,15 @@ impl Settings {
     let Some(styles) = &self.styles else {
       return vec![title, Row::plain(note("Loading styles…", colors))];
     };
-    let choices = std::iter::once(("Match system".to_string(), ThemeChoice::System)).chain(
-      styles
-        .names
-        .iter()
-        .map(|name| (style_label(name), ThemeChoice::Named(name.clone()))),
-    );
+    let custom = ThemeChoice::Named(CUSTOM_THEME.to_string());
+    let choices = std::iter::once(("Match system".to_string(), ThemeChoice::System))
+      .chain(
+        styles
+          .names
+          .iter()
+          .map(|name| (style_label(name), ThemeChoice::Named(name.clone()))),
+      )
+      .chain(std::iter::once(("Custom".to_string(), custom.clone())));
     let choices =
       choices
         .zip(&styles.handles)
@@ -161,9 +165,15 @@ impl Settings {
               .rounded_full()
               .when(selected, |dot| dot.bg(colors.button_primary)),
           )
-          .child(label)
-          .on_click(cx.listener(move |settings, _, _, cx| {
-            settings.pick_style(choice.clone(), cx);
+          .child(label);
+          // Custom has its own pick: the first time, it has to be made.
+          let is_custom = choice == custom;
+          let row = row.on_click(cx.listener(move |settings, _, _, cx| {
+            if is_custom {
+              settings.pick_custom(cx);
+            } else {
+              settings.pick_style(choice.clone(), cx);
+            }
           }));
           Row::new(row, handle.is_focused(window))
         });
@@ -177,10 +187,56 @@ impl Settings {
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
-    let Some(theme) = &workspace.theme else {
+    // Colors are Custom's own: the other styles are only picked.
+    let custom =
+      matches!(&workspace.config.theme, ThemeChoice::Named(name) if name == CUSTOM_THEME);
+    let Some(theme) = workspace.theme.as_ref().filter(|_| custom) else {
       return Vec::new();
     };
     let this = cx.entity();
+    let base = self.base_name(cx);
+    let based_on = option_row(
+      "appearance-base",
+      &self.handles.base,
+      self.choosing_base,
+      colors,
+      window,
+    )
+    .child(div().flex_1().child("Based on"))
+    .child(
+      div()
+        .text_size(px(12.0))
+        .text_color(colors.text_muted)
+        .child(base.map_or_else(|| "Edited".to_string(), style_label)),
+    )
+    .on_click(cx.listener(|settings, _, _, cx| {
+      settings.choosing_base = !settings.choosing_base;
+      cx.notify();
+    }));
+    let based_on = Row::new(based_on, self.handles.base.is_focused(window));
+    let bases = self
+      .styles
+      .as_ref()
+      .filter(|_| self.choosing_base)
+      .into_iter()
+      .flat_map(|styles| styles.bases.iter().zip(&styles.base_handles).enumerate())
+      .map(|(index, ((name, _), handle))| {
+        let selected = base == Some(*name);
+        let row = option_row(
+          ("appearance-base-option", index),
+          handle,
+          selected,
+          colors,
+          window,
+        )
+        // Indented under "Based on", the row it opened from.
+        .ml(px(MARK_SIZE + 8.0))
+        .child(style_label(name))
+        .on_click(cx.listener(move |settings, _, window, cx| {
+          settings.start_custom_from(index, window, cx);
+        }));
+        Row::new(row, handle.is_focused(window))
+      });
     let rows = Role::ALL.into_iter().map(|role| {
       let color = role.color(theme);
       let editing = self.editing.as_ref().filter(|edit| edit.role == role);
@@ -224,6 +280,8 @@ impl Settings {
       Row::new(element, focused)
     });
     std::iter::once(Row::plain(section_title("Colors", colors)))
+      .chain(std::iter::once(based_on))
+      .chain(bases)
       .chain(rows)
       .collect()
   }
