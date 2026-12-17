@@ -4,7 +4,7 @@
 use config::{Action, Keymap};
 use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
-use crate::workspace::toggle_appearance_in_active_window;
+use crate::workspace::open_settings;
 use crate::{about, input};
 
 actions!(visr, [About, OpenSettings, Quit]);
@@ -15,8 +15,8 @@ pub(crate) fn install(keys: &Keymap, cx: &mut App) {
   cx.on_action(|_: &Quit, cx| cx.quit());
   if cfg!(target_os = "macos") {
     cx.on_action(|_: &About, cx| about::open(cx));
-    // Deferred: while the action is dispatched the window is borrowed, so it can't be updated yet.
-    cx.on_action(|_: &OpenSettings, cx| cx.defer(toggle_appearance_in_active_window));
+    // Deferred: while the action is dispatched its window is borrowed, and it may be Settings.
+    cx.on_action(|_: &OpenSettings, cx| cx.defer(open_settings));
   }
   bind(keys, cx);
 }

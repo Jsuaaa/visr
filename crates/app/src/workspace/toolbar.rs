@@ -242,9 +242,9 @@ impl Workspace {
           true,
           menu_colors,
         )
-        .on_click(cx.listener(|workspace, _, window, cx| {
+        .on_click(cx.listener(|workspace, _, _, cx| {
           workspace.toolbar_menu = None;
-          workspace.open_appearance(window, cx);
+          cx.defer(open_settings);
         })),
       );
     Some(deferred(

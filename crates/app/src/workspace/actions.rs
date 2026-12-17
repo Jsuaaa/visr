@@ -99,7 +99,8 @@ impl Workspace {
         return;
       }
       Action::OpenSettings => {
-        self.toggle_appearance(window, cx);
+        // Deferred: a window can't be opened or brought forward while this one is being updated.
+        cx.defer(open_settings);
         return;
       }
       Action::Quit => {
@@ -230,14 +231,6 @@ impl Workspace {
       return;
     }
     if let Some(action) = self.config.keys.action(&input::key_press(&event.keystroke)) {
-      // A color field in the appearance panel keeps copy and paste for its own text.
-      let in_panel = self
-        .appearance
-        .as_ref()
-        .is_some_and(|panel| panel.focus.contains_focused(window, cx));
-      if in_panel && matches!(action, Action::Copy | Action::Paste) {
-        return;
-      }
       cx.stop_propagation();
       self.run_action(action, window, cx);
     }

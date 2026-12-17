@@ -29,13 +29,6 @@ impl Render for Workspace {
     {
       self.split_motion = None;
     }
-    if self
-      .appearance
-      .as_ref()
-      .is_some_and(|panel| panel.closing && panel.shown.done(now))
-    {
-      self.appearance = None;
-    }
     let items = sidebar_items(&self.layout, &self.terminals);
     self.track_motion(&items, now);
     let zooming = self.zoom.as_ref().is_some_and(|zoom| !zoom.tween.done(now));
@@ -54,10 +47,6 @@ impl Render for Workspace {
     }
     let fading = !self.entrance.done(now)
       || self.panel_switch.is_some()
-      || self
-        .appearance
-        .as_ref()
-        .is_some_and(|panel| !panel.shown.done(now))
       || !self.row_motion.is_empty()
       || self.menu.as_ref().is_some_and(|menu| !menu.shown.done(now))
       || self
@@ -203,7 +192,6 @@ impl Render for Workspace {
           .left(px(TOGGLE_LEFT))
           .child(self.sidebar_toggle(cx)),
       )
-      .children(self.render_appearance(now, window, cx))
       .when(!self.entrance.done(now), |root| {
         root.child(
           div()

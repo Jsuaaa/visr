@@ -1,9 +1,8 @@
-//! The appearance panel: styles, colors and wallpaper, saved to config.toml and a user theme.
+//! Appearance edits: styles, colors and wallpaper, saved to config.toml and a user theme.
 //!
 //! A change shows at once, in memory, and is written to disk a moment later off the UI thread.
-//! Drawing the panel is in `appearance_view`.
+//! The settings window draws the controls (see `appearance_view`).
 
-use std::cell::Cell;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
@@ -11,12 +10,11 @@ use std::time::UNIX_EPOCH;
 use config::Wallpaper;
 use gpui::PathPromptOptions;
 use theme::{Rgba, Theme};
-use ui::color_picker::parse_hex_input;
 
 use super::appearance_write::{copied_wallpaper_name, copy_image, write};
 use super::*;
 
-/// How long the panel waits for a slider or a color to stop moving before it writes the file.
+/// How long an edit waits for a slider or a color to stop moving before it writes the file.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// The values the dim slider covers: from lighter to darker.
@@ -24,7 +22,7 @@ pub(super) const DIM_RANGE: RangeInclusive<f32> = -1.0..=1.0;
 /// How far one step of the dim slider moves.
 pub(super) const DIM_STEP: f32 = 0.05;
 
-/// The theme colors the panel lets a person change.
+/// The theme colors the settings window lets a person change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
   Background,
@@ -39,7 +37,7 @@ pub(super) enum Role {
 }
 
 impl Role {
-  /// Every role, in the order the panel lists them.
+  /// Every role, in the order the settings window lists them.
   pub(super) const ALL: [Role; 9] = [
     Role::Background,
     Role::Text,
@@ -99,181 +97,7 @@ impl Role {
   }
 }
 
-/// A color field being edited under its row.
-pub(super) struct ColorEdit {
-  pub(super) role: Role,
-  pub(super) field: Entity<TextField>,
-  _events: Subscription,
-}
-
-/// The theme names the panel lists, once they have been looked up, with a focus handle each.
-pub(super) struct Styles {
-  pub(super) names: Vec<String>,
-  /// "Match system" first, then one per name.
-  pub(super) handles: Vec<FocusHandle>,
-}
-
-/// Where the keyboard can land in the panel, kept between frames.
-pub(super) struct Handles {
-  pub(super) close: FocusHandle,
-  pub(super) colors: [FocusHandle; Role::ALL.len()],
-  pub(super) choose: FocusHandle,
-  pub(super) remove: FocusHandle,
-  pub(super) dim: FocusHandle,
-}
-
-impl Handles {
-  fn new(cx: &App) -> Self {
-    Self {
-      close: tab_stop(cx),
-      colors: std::array::from_fn(|_| tab_stop(cx)),
-      choose: tab_stop(cx),
-      remove: tab_stop(cx),
-      dim: tab_stop(cx),
-    }
-  }
-}
-
-fn tab_stop(cx: &App) -> FocusHandle {
-  cx.focus_handle().tab_stop(true)
-}
-
-/// The open panel: sliding in, open or sliding out.
-pub(super) struct AppearancePanel {
-  /// The panel as a whole, so a click on empty space still puts the keyboard in it.
-  pub(super) focus: FocusHandle,
-  /// Where the keyboard was before the panel opened, to give it back on close.
-  restore: Option<FocusHandle>,
-  /// 0 away, 1 in place.
-  pub(super) shown: Tween,
-  /// Sliding out: dropped once it is gone.
-  pub(super) closing: bool,
-  /// `None` while the folder of themes is read.
-  pub(super) styles: Option<Styles>,
-  /// The active theme with the person's edits, which colors start from. `None` while it loads.
-  pub(super) theme: Option<Theme>,
-  pub(super) editing: Option<ColorEdit>,
-  pub(super) handles: Handles,
-  /// The scrolling part of the panel.
-  pub(super) scroll: ScrollHandle,
-  /// The row the scroll was last moved to, so it moves once per row the keyboard lands on.
-  pub(super) scrolled_to: Cell<Option<usize>>,
-  /// The look at the themes folder and the active theme.
-  _load: Option<Task<()>>,
-}
-
-/// The app menu's Appearance item and its key act on the window in front.
-pub(crate) fn toggle_appearance_in_active_window(cx: &mut App) {
-  let Some(window) = cx
-    .active_window()
-    .and_then(|window| window.downcast::<Workspace>())
-  else {
-    return;
-  };
-  // Fails only when the window closed meanwhile, which leaves nothing to open the panel on.
-  let _ = window.update(cx, |workspace, window, cx| {
-    workspace.toggle_appearance(window, cx)
-  });
-}
-
 impl Workspace {
-  /// Opens the panel, or closes it when it is open. A closing panel opens again.
-  pub(super) fn toggle_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    match &self.appearance {
-      Some(panel) if !panel.closing => self.close_appearance(window, cx),
-      _ => self.open_appearance(window, cx),
-    }
-  }
-
-  pub(super) fn open_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    self.menu = None;
-    self.toolbar_menu = None;
-    let now = Instant::now();
-    if let Some(panel) = &mut self.appearance {
-      if panel.closing {
-        // The keyboard is back out in the window; this is where it returns to.
-        panel.restore = window.focused(cx);
-      }
-      panel.closing = false;
-      panel.shown = panel.shown.retarget(1.0, now, motion::duration());
-      window.focus(&panel.focus);
-      cx.notify();
-      return;
-    }
-    let choice = self.config.theme.clone();
-    let system = system_appearance(window.appearance());
-    let load = cx.spawn(async move |this, cx| {
-      let (names, theme) = cx
-        .background_executor()
-        .spawn(async move {
-          let dir = config::themes_dir();
-          (
-            config::theme_names(&dir),
-            LoadedTheme::load(&choice, system, &dir).theme,
-          )
-        })
-        .await;
-      let _ = this.update(cx, |workspace, cx| {
-        workspace.appearance_loaded(names, theme, cx)
-      });
-    });
-    let focus = cx.focus_handle();
-    let restore = window.focused(cx);
-    window.focus(&focus);
-    self.appearance = Some(AppearancePanel {
-      focus,
-      restore,
-      shown: Tween::new(0.0, 1.0, now, motion::duration()),
-      closing: false,
-      styles: None,
-      theme: None,
-      editing: None,
-      handles: Handles::new(cx),
-      scroll: ScrollHandle::new(),
-      scrolled_to: Cell::new(None),
-      _load: Some(load),
-    });
-    cx.notify();
-  }
-
-  fn appearance_loaded(&mut self, names: Vec<String>, theme: Theme, cx: &mut Context<Self>) {
-    let Some(panel) = self.appearance.as_mut() else {
-      return;
-    };
-    let handles = (0..=names.len()).map(|_| tab_stop(cx)).collect();
-    panel.styles = Some(Styles { names, handles });
-    // A theme applied while this was loading is newer.
-    panel.theme.get_or_insert(theme);
-    panel._load = None;
-    cx.notify();
-  }
-
-  /// Slides the panel out and gives the keyboard back to where it was, if it is still in the panel.
-  pub(super) fn close_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(panel) = self.appearance.as_mut() else {
-      return;
-    };
-    panel.closing = true;
-    panel.shown = panel
-      .shown
-      .retarget(0.0, Instant::now(), motion::duration());
-    let restore = panel.restore.take();
-    if panel.focus.contains_focused(window, cx) {
-      match restore {
-        Some(handle) => window.focus(&handle),
-        None => window.focus(&self.focus_handle),
-      }
-    }
-    cx.notify();
-  }
-
-  /// The theme files change under the panel: the theme it edits is the one now applied.
-  pub(super) fn note_theme_applied(&mut self, theme: &Theme) {
-    if let Some(panel) = &mut self.appearance {
-      panel.theme = Some(theme.clone());
-    }
-  }
-
   /// Picks a style from the list: "Match system" or a theme by name. It shows at once and is
   /// written to `config.toml` right away.
   pub(super) fn pick_style(
@@ -289,111 +113,17 @@ impl Workspace {
     self.appearance_pending.choice = Some(choice);
     // Edits to the old theme don't belong to the new one.
     self.appearance_pending.theme = None;
-    if let Some(panel) = &mut self.appearance {
-      panel.editing = None;
-    }
     self.reload_theme(window, cx);
     self.schedule_appearance_write(Duration::ZERO, cx);
   }
 
-  /// Opens the color editor under a row, or closes it when it is the one open.
-  pub(super) fn toggle_color(&mut self, role: Role, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(panel) = self.appearance.as_mut() else {
-      return;
-    };
-    if panel.editing.as_ref().is_some_and(|edit| edit.role == role) {
-      panel.editing = None;
-      window.focus(&panel.handles.colors[role.index()]);
-      cx.notify();
-      return;
-    }
-    let Some(theme) = &panel.theme else {
-      return;
-    };
-    let text = theme::hex(role.color(theme));
-    let colors = Colors::active(cx);
-    let field_colors = TextFieldColors {
-      text: colors.text,
-      selection: colors.selection,
-      cursor: colors.text,
-    };
-    let family = window.text_style().font_family;
-    let field = cx.new(|cx| TextField::new(&text, family, field_colors, window, cx));
-    let events = cx.subscribe_in(
-      &field,
-      window,
-      move |workspace, field, event, window, cx| {
-        workspace.on_hex_event(role, field, event, window, cx);
-      },
-    );
-    panel.editing = Some(ColorEdit {
-      role,
-      field,
-      _events: events,
-    });
-    cx.notify();
-  }
-
-  fn on_hex_event(
-    &mut self,
-    role: Role,
-    field: &Entity<TextField>,
-    event: &FieldEvent,
-    window: &mut Window,
-    cx: &mut Context<Self>,
-  ) {
-    match event {
-      FieldEvent::Submit(text) => {
-        match parse_hex_input(text) {
-          Some(color) => self.set_role_color(role, color, cx),
-          // Not a color: the field goes back to the one in use.
-          None => self.show_hex(role, cx),
-        }
-      }
-      FieldEvent::Cancel => {
-        // Escape first undoes what was typed, then closes the editor.
-        let unchanged = self.appearance.as_ref().is_some_and(|panel| {
-          panel
-            .theme
-            .as_ref()
-            .is_some_and(|theme| theme::hex(role.color(theme)) == field.read(cx).text())
-        });
-        if unchanged {
-          self.toggle_color(role, window, cx);
-        } else {
-          self.show_hex(role, cx);
-        }
-      }
-    }
-  }
-
-  /// Puts the color in use into the open editor's field.
-  fn show_hex(&mut self, role: Role, cx: &mut Context<Self>) {
-    let Some(panel) = &self.appearance else {
-      return;
-    };
-    let (Some(edit), Some(theme)) = (&panel.editing, &panel.theme) else {
-      return;
-    };
-    if edit.role != role {
-      return;
-    }
-    let text = theme::hex(role.color(theme));
-    edit.field.update(cx, |field, cx| field.set_text(&text, cx));
-  }
-
   /// Applies a color to the theme being edited right away and writes it a moment later.
   pub(super) fn set_role_color(&mut self, role: Role, color: Rgba, cx: &mut Context<Self>) {
-    let Some(mut theme) = self
-      .appearance
-      .as_ref()
-      .and_then(|panel| panel.theme.clone())
-    else {
+    let Some(mut theme) = self.theme.clone() else {
       return;
     };
     role.set(&mut theme, color);
     self.apply_theme(&theme, cx);
-    self.show_hex(role, cx);
     self.appearance_pending.choice = None;
     self.appearance_pending.theme = Some(theme);
     self.schedule_appearance_write(DEBOUNCE, cx);
