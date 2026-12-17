@@ -1,6 +1,5 @@
-//! Keeps one of the app's windows above another, as the settings window above the main one, and
-//! fades a window in as it opens. GPUI has neither option, so this talks to each platform's window
-//! system directly.
+//! Native window behavior GPUI doesn't offer: keeping Settings above the main window, fading it
+//! in, and blurring what shows through a see-through window by a chosen radius.
 
 #[cfg(target_os = "macos")]
 use std::time::Duration;
@@ -36,6 +35,21 @@ pub(crate) fn keep_above(child: NativeWindow, parent: NativeWindow) {
       set_owner(child.hwnd, parent.hwnd)
     }
     _ => {}
+  }
+}
+
+/// The blur radius, in points, of a `[window]` blur: Ghostty's for `background-blur = true`, which
+/// blurs what is behind the window without tinting it.
+#[cfg(target_os = "macos")]
+const BLUR_RADIUS: i64 = 20;
+
+/// Blurs what shows through `window`, or stops blurring it. macOS has no public way to blur without
+/// tinting, so this uses the private CoreGraphics call other terminals use for the same setting; a
+/// later macOS could drop it, and the window then shows unblurred.
+#[cfg(target_os = "macos")]
+pub(crate) fn set_blur(window: NativeWindow, blur: bool) {
+  if let RawWindowHandle::AppKit(handle) = window.0 {
+    set_blur_radius(handle.ns_view, if blur { BLUR_RADIUS } else { 0 });
   }
 }
 
@@ -105,6 +119,47 @@ fn set_owner(child: std::num::NonZeroIsize, parent: std::num::NonZeroIsize) {
   // their GPUI windows on the UI thread. Setting the owner changes only stacking and minimizing.
   unsafe {
     SetWindowLongPtrW(child.get(), GWLP_HWNDPARENT, parent.get());
+  }
+}
+
+/// Sets the background blur radius of the window of `view`, in points; 0 removes the blur.
+#[cfg(target_os = "macos")]
+fn set_blur_radius(view: std::ptr::NonNull<std::ffi::c_void>, radius: i64) {
+  use std::ffi::{c_char, c_void};
+
+  type Id = *mut c_void;
+  type Sel = *const c_void;
+  type SendId = unsafe extern "C" fn(Id, Sel) -> Id;
+  type SendInteger = unsafe extern "C" fn(Id, Sel) -> isize;
+
+  #[link(name = "objc")]
+  unsafe extern "C" {
+    fn sel_registerName(name: *const c_char) -> Sel;
+    fn objc_msgSend();
+  }
+  // Private, undocumented CoreGraphics calls, declared as WezTerm, kitty, Alacritty and Ghostty
+  // declare them.
+  #[link(name = "CoreGraphics", kind = "framework")]
+  unsafe extern "C" {
+    fn CGSMainConnectionID() -> *mut c_void;
+    fn CGSSetWindowBackgroundBlurRadius(connection: *mut c_void, window: isize, radius: i64)
+    -> i32;
+  }
+
+  // SAFETY: `objc_msgSend` is called through pointers cast to the exact signature of each message
+  // sent: `-[NSView window]` takes nothing and returns an object, and `-[NSWindow windowNumber]`
+  // takes nothing and returns an `NSInteger`. The view belongs to a window of this app that the
+  // caller has just read it from, on the main thread. The CoreGraphics calls take this process's
+  // own connection and that window's number, and only change how its background is composited.
+  unsafe {
+    let send_id = std::mem::transmute::<unsafe extern "C" fn(), SendId>(objc_msgSend);
+    let send_integer = std::mem::transmute::<unsafe extern "C" fn(), SendInteger>(objc_msgSend);
+    let window = send_id(view.as_ptr(), sel_registerName(c"window".as_ptr()));
+    if window.is_null() {
+      return;
+    }
+    let number = send_integer(window, sel_registerName(c"windowNumber".as_ptr()));
+    CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), number, radius);
   }
 }
 

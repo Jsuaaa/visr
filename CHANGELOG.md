@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Make the window see-through with a background opacity and an optional blur, from Settings or a `[window]` table in `config.toml`; the sidebar stays more opaque than the terminals in a see-through window
+
 ### Changed
 
 - Settings fades in when it opens on macOS, unless the system reduces motion
@@ -14,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Closing a split no longer jumps at the end: the pane that stays grows smoothly to its full size
+- Panes keep the same margin from the sidebar as from the side panel and the window's edges
 
 ## [0.3.0] - 2026-12-16
 

@@ -30,7 +30,7 @@ use hc_proto::types::{
   Change, RemoveResult, RunParams, Size, SubscribeResult, TemplateInfo, Terminal, TerminalParams,
   TerminalState,
 };
-use ui::colors::{Colors, dim_overlay, glass};
+use ui::colors::{Colors, chrome_opacity, dim_overlay, glass, layer_opacity};
 use ui::icons::{
   ICON_CODE, ICON_ELLIPSIS, ICON_EXPAND, ICON_FOLDER, ICON_FOLDER_OPENED, ICON_FONT, ICON_RESTORE,
   ICON_SOURCE_CONTROL, ICON_TERMINAL, ShellColors, StackColors, close_icon, glyph_icon, plus_icon,
@@ -40,11 +40,11 @@ use ui::menu::{MenuColors, menu_item, menu_item_icon, menu_separator};
 use ui::motion::{self, Tween};
 use ui::text_field::{FieldEvent, TextField, TextFieldColors};
 use ui::tokens::{
-  DIVIDER_WIDTH, DROP_MARKER_HEIGHT, HEADER_PADDING, ICON_BOX, LINE_GAP, MENU_MAX_WIDTH,
-  MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_BORDER_WIDTH, PANE_CHROME_HEIGHT, PANE_CHROME_WIDTH,
-  PANE_EDGE, PANE_HEADER_HEIGHT, PANE_INNER_RADIUS, PANE_PADDING_BOTTOM, PANE_PADDING_LEFT,
-  PANE_RADIUS, ROW_HEIGHT, ROW_INSET, ROW_TEXT_SIZE, TITLEBAR_BUTTON, TITLEBAR_HEIGHT,
-  TITLEBAR_NUDGE, TOGGLE_GAP, TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
+  DIVIDER_WIDTH, DROP_MARKER_HEIGHT, GLASS_ALPHA, HEADER_PADDING, ICON_BOX, LINE_GAP,
+  MENU_MAX_WIDTH, MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_BORDER_WIDTH, PANE_CHROME_HEIGHT,
+  PANE_CHROME_WIDTH, PANE_EDGE, PANE_HEADER_HEIGHT, PANE_INNER_RADIUS, PANE_PADDING_BOTTOM,
+  PANE_PADDING_LEFT, PANE_RADIUS, ROW_HEIGHT, ROW_INSET, ROW_TEXT_SIZE, TITLEBAR_BUTTON,
+  TITLEBAR_HEIGHT, TITLEBAR_NUDGE, TOGGLE_GAP, TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
 };
 
 mod actions;
@@ -192,6 +192,9 @@ pub(crate) struct Workspace {
   _appearance_write: Option<Task<()>>,
   /// The file picker and the copy of the image it returned.
   _appearance_choose: Option<Task<()>>,
+  /// The window background and blur last put on the window, so a slider drag that changes neither
+  /// makes no native call.
+  applied_look: Option<(gpui::WindowBackgroundAppearance, bool)>,
   /// The connection to the core dropped and a new one is being tried.
   reconnecting: bool,
   menu: Option<SidebarMenu>,
@@ -390,6 +393,7 @@ impl Workspace {
       _appearance_debounce: None,
       _appearance_write: None,
       _appearance_choose: None,
+      applied_look: None,
       reconnecting: false,
       menu: None,
       toolbar_menu: None,
@@ -437,8 +441,28 @@ impl Workspace {
     workspace.changed(window, cx);
     workspace.check_config(window, cx);
     workspace.load_wallpaper(cx);
+    workspace.apply_window_look(window);
     workspace.follow_system_appearance(window, cx);
     workspace
+  }
+
+  /// Puts the configured `[window]` look on the window: its background and, on macOS, the blur
+  /// radius of what shows through, which an opaque window has none of. Does nothing when neither
+  /// changed since the last call.
+  fn apply_window_look(&mut self, window: &Window) {
+    let look = self.config.window;
+    let background = crate::window_background(&look);
+    let blur = look.see_through().is_some() && look.blur;
+    let previous = self.applied_look.replace((background, blur));
+    if previous.map(|(background, _)| background) != Some(background) {
+      window.set_background_appearance(background);
+    }
+    #[cfg(target_os = "macos")]
+    if previous.map(|(_, blur)| blur) != Some(blur)
+      && let Some(native) = crate::stay_above::NativeWindow::of(window)
+    {
+      crate::stay_above::set_blur(native, blur);
+    }
   }
 
   /// With no theme named in `config.toml`, swaps both built-in themes in at once: the globals
