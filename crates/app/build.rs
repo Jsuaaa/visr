@@ -6,8 +6,11 @@ fn main() {
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
     return;
   }
+  // Without a description, Task Manager and the taskbar's jump list name the app after its file.
   winresource::WindowsResource::new()
     .set_icon("../../packaging/windows/visr.ico")
+    .set("ProductName", "Visr")
+    .set("FileDescription", "Visr")
     .compile()
     .expect("the Windows icon resource should compile with the toolchain's resource compiler");
 }
