@@ -24,6 +24,7 @@ toml = "1.2.1"
 toml_edit = "0.25.19"
 notify = "8.2.2"
 raw-window-handle = "0.6.2"
+winresource = "0.1.34"
 
 # Wallpapers are decoded and scaled in Rust, which unoptimized takes about ten seconds for a
 # 6000 px photo. Optimizing only these crates keeps dev builds quick to compile and the pick quick.

@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Set a wallpaper in `config.toml` with a `[wallpaper]` table: image and dim
 - A configured wallpaper shows only behind the terminals, which are see-through over it; the sidebar, side panel and menus keep the theme's colors
 - Four new built-in themes: `midnight` and `ember` (dark), `paper` and `mist` (light)
+- Visr has its own app icon, a helmet visor, on macOS and Windows
 
 ## [0.2.0] - 2026-11-26
 
