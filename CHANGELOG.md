@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Settings fades in when it opens on macOS, unless the system reduces motion
+
 ### Fixed
 
 - Closing a split no longer jumps at the end: the pane that stays grows smoothly to its full size
