@@ -5,6 +5,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::sync::Arc;
 
 use gpui::RenderImage;
@@ -30,7 +31,7 @@ impl fmt::Display for WallpaperError {
     let (Self::Read(path, why) | Self::Decode(path, why)) = self;
     write!(
       f,
-      "Couldn't read the wallpaper {}: {why}. Choose another image in Appearance.",
+      "Couldn't read the wallpaper {}: {why}. Choose another image in Settings.",
       path.display()
     )
   }
@@ -76,6 +77,69 @@ pub(crate) fn prepare(path: &Path) -> Result<RgbaImage, WallpaperError> {
     decoded
   };
   Ok(sized.into_rgba8())
+}
+
+/// Whether `path` names a HEIC or HEIF image, which `prepare` can't read and which has to be
+/// turned into a JPEG first.
+pub(crate) fn is_heic(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|extension| extension.to_str())
+    .is_some_and(|extension| {
+      extension.eq_ignore_ascii_case("heic") || extension.eq_ignore_ascii_case("heif")
+    })
+}
+
+/// Starts turning the HEIC image at `source` into a JPEG at `destination` with `sips`, which
+/// ships with macOS. Call `finish_heic_conversion` with the process off the UI thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_heic_conversion(source: &Path, destination: &Path) -> Result<Child, String> {
+  use std::process::{Command, Stdio};
+
+  let start = || -> std::io::Result<Child> {
+    if let Some(folder) = destination.parent() {
+      std::fs::create_dir_all(folder)?;
+    }
+    Command::new("/usr/bin/sips")
+      .args(["-s", "format", "jpeg"])
+      .arg(source)
+      .arg("--out")
+      .arg(destination)
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::piped())
+      .spawn()
+  };
+  start().map_err(|error| conversion_failure(source, error))
+}
+
+/// Windows has no HEIC converter of its own to call, so the image is refused with a way forward.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn start_heic_conversion(source: &Path, _destination: &Path) -> Result<Child, String> {
+  Err(format!(
+    "Couldn't use {} as the wallpaper: HEIC images work only on macOS. Choose a JPEG or PNG.",
+    source.display()
+  ))
+}
+
+/// Waits for the conversion started by `start_heic_conversion`. Blocking: run it on the
+/// background executor.
+pub(crate) fn finish_heic_conversion(converting: Child, source: &Path) -> Result<(), String> {
+  let output = converting
+    .wait_with_output()
+    .map_err(|error| conversion_failure(source, error))?;
+  if output.status.success() {
+    return Ok(());
+  }
+  let why = String::from_utf8_lossy(&output.stderr);
+  Err(conversion_failure(source, why.trim()))
+}
+
+fn conversion_failure(source: &Path, why: impl fmt::Display) -> String {
+  format!(
+    "Couldn't turn {} into a JPEG: {why}. Choose a JPEG or PNG.",
+    source.display()
+  )
 }
 
 /// Wraps decoded pixels for GPUI, which wants BGRA, so red and blue swap places.
@@ -163,8 +227,27 @@ mod tests {
     assert!(
       err
         .to_string()
-        .ends_with("Choose another image in Appearance.")
+        .ends_with("Choose another image in Settings.")
     );
+  }
+
+  #[test]
+  fn heic_is_told_by_its_extension() {
+    assert!(is_heic(Path::new("/a/IMG_1.HEIC")));
+    assert!(is_heic(Path::new("/a/b.heif")));
+    assert!(!is_heic(Path::new("/a/b.jpg")));
+    assert!(!is_heic(Path::new("/a/heic")));
+  }
+
+  /// `sips` reads any image it knows, so a PNG stands in for a HEIC file here.
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn conversion_writes_a_jpeg_that_prepare_reads() {
+    let source = png("convert", 8, 4);
+    let destination = source.with_file_name("converted/out.jpg");
+    let converting = start_heic_conversion(&source, &destination).expect("starts");
+    finish_heic_conversion(converting, &source).expect("converts");
+    assert_eq!(prepare(&destination).expect("decodes").dimensions(), (8, 4));
   }
 
   #[test]

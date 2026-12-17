@@ -39,7 +39,8 @@ The Appearance section of the Settings window (the `open_settings` shortcut, `cm
 this without editing a file. Settings opens in a window of its own that stays above Visr's
 window, and the terminals show each change while it stays open. It lists
 "Match system", every theme it finds and Custom, and sets the wallpaper: it copies the image you
-choose into `wallpapers/` next to `config.toml`, with dim.
+choose into `wallpapers/` next to `config.toml`, with dim. On macOS a HEIC photo is copied as a
+JPEG, made with the system's `sips`; Windows can't read HEIC, so choose a JPEG or PNG there.
 
 Each theme shows a few of its colors beside its name. Custom is the one theme whose colors you
 edit there. Picking it the first time makes it a copy of `default`; "Based on" starts it again

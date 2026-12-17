@@ -189,13 +189,30 @@ impl Workspace {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
       let copy = config::wallpapers_dir().join(copied_wallpaper_name(&source, seconds));
-      let copied = cx
-        .background_executor()
-        .spawn(async move {
-          wallpaper::check(&source).map_err(|error| error.to_string())?;
-          copy_image(&source, &copy).map(|()| copy)
-        })
-        .await;
+      let copied = if wallpaper::is_heic(&source) {
+        // `image` can't read HEIC, so the copy is a JPEG made from it. The converter starts here,
+        // not in the background, so it begins only while this pick is still wanted.
+        let copy = copy.with_extension("jpg");
+        match wallpaper::start_heic_conversion(&source, &copy) {
+          Ok(converting) => {
+            cx.background_executor()
+              .spawn(async move {
+                wallpaper::finish_heic_conversion(converting, &source)?;
+                wallpaper::check(&copy).map_err(|error| error.to_string())?;
+                Ok(copy)
+              })
+              .await
+          }
+          Err(message) => Err(message),
+        }
+      } else {
+        cx.background_executor()
+          .spawn(async move {
+            wallpaper::check(&source).map_err(|error| error.to_string())?;
+            copy_image(&source, &copy).map(|()| copy)
+          })
+          .await
+      };
       let _ = this.update(cx, |workspace, cx| match copied {
         Ok(image) => workspace.use_wallpaper(image, cx),
         Err(message) => {
