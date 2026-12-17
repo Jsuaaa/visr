@@ -74,9 +74,6 @@ pub struct Wallpaper {
 struct RawWallpaper {
   image: PathBuf,
   dim: Option<f32>,
-  /// Options an earlier build wrote. Read so an old file still loads, never used.
-  blur: Option<bool>,
-  behind_sidebar: Option<bool>,
 }
 
 /// The merged TOML as read, before bindings are checked.
@@ -130,11 +127,6 @@ impl Config {
         messages.push(format!(
           "wallpaper.dim must be between -1 and 1; using {clamped}"
         ));
-      }
-      if raw.blur.is_some() || raw.behind_sidebar.is_some() {
-        messages.push(
-          "wallpaper.blur and wallpaper.behind_sidebar are no longer used; remove them".into(),
-        );
       }
       Wallpaper {
         image: raw.image,
@@ -632,23 +624,6 @@ mod tests {
         image: "/a/b.png".into(),
         dim: 0.0,
       })
-    );
-  }
-
-  #[test]
-  fn removed_wallpaper_keys_load_with_a_message() {
-    let config =
-      Config::parse("[wallpaper]\nimage = \"/a.png\"\nblur = false\nbehind_sidebar = true\n")
-        .expect("valid");
-    assert_eq!(
-      config.wallpaper.expect("set").image,
-      PathBuf::from("/a.png")
-    );
-    assert!(
-      config
-        .messages
-        .iter()
-        .any(|m| m.contains("wallpaper.blur and wallpaper.behind_sidebar are no longer used"))
     );
   }
 

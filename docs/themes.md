@@ -142,8 +142,7 @@ dim = 0.3
 
 - A relative `image` path is read from the folder that holds `config.toml`.
 - A `dim` outside `-1` to `1` is clamped, and Visr tells you once.
-- Unknown keys in the table are an error. The `blur` and `behind_sidebar` keys of an earlier build
-  are still read, ignored, and reported once; remove them.
+- Unknown keys in the table are an error.
 
 ### How the image shows
 

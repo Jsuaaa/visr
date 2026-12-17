@@ -14,8 +14,8 @@ pub fn set_theme(text: &str, choice: &ThemeChoice) -> Result<String, ConfigError
   Ok(doc.to_string())
 }
 
-/// Writes the `[wallpaper]` table with its two keys, dropping any other key left by an older build, or removes it for `None`. Other keys,
-/// comments and layout stay as they were.
+/// Writes the `[wallpaper]` table, or removes it for `None`. Other keys, comments and layout stay
+/// as they were.
 pub fn set_wallpaper(text: &str, wallpaper: Option<&Wallpaper>) -> Result<String, ConfigError> {
   let mut doc = parse(text)?;
   let Some(wallpaper) = wallpaper else {
@@ -34,7 +34,6 @@ pub fn set_wallpaper(text: &str, wallpaper: Option<&Wallpaper>) -> Result<String
     wallpaper.image.to_string_lossy().as_ref().into(),
   );
   set_value(table, "dim", rounded(wallpaper.dim).into());
-  table.retain(|key, _| matches!(key, "image" | "dim"));
   Ok(doc.to_string())
 }
 
@@ -145,23 +144,6 @@ mod tests {
     assert!(out.starts_with("# my settings\ntheme = \"default\" # pinned\n"));
     assert!(out.contains("new_tab = \"cmd-t\""));
     assert_eq!(Config::parse(&out).expect("valid").wallpaper, Some(w));
-  }
-
-  #[test]
-  fn set_wallpaper_drops_the_removed_keys() {
-    let old = "[wallpaper]\nimage = \"/a.jpg\"\ndim = 0.1\nblur = false\nbehind_sidebar = false\n";
-    let w = Wallpaper {
-      image: "/a.jpg".into(),
-      dim: 0.2,
-    };
-    let out = set_wallpaper(old, Some(&w)).expect("valid");
-    assert!(
-      !out.contains("blur") && !out.contains("behind_sidebar"),
-      "{out}"
-    );
-    let config = Config::parse(&out).expect("valid");
-    assert_eq!(config.wallpaper, Some(w));
-    assert!(config.messages.is_empty());
   }
 
   #[test]
