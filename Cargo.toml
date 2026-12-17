@@ -25,5 +25,17 @@ toml_edit = "0.25.19"
 notify = "8.2.2"
 raw-window-handle = "0.6.2"
 
+# Wallpapers are decoded and scaled in Rust, which unoptimized takes about ten seconds for a
+# 6000 px photo. Optimizing only these crates keeps dev builds quick to compile and the pick quick.
+[profile.dev.package]
+image.opt-level = 3
+zune-jpeg.opt-level = 3
+zune-core.opt-level = 3
+png.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
+image-webp.opt-level = 3
+moxcms.opt-level = 3
+
 [profile.release]
 strip = "symbols"
