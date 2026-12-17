@@ -4,7 +4,9 @@
 
 use std::cell::Cell;
 
-use gpui::{Global, TitlebarOptions, WindowBounds, WindowHandle, WindowKind, WindowOptions, size};
+use gpui::{
+  FontWeight, Global, TitlebarOptions, WindowBounds, WindowHandle, WindowKind, WindowOptions, size,
+};
 use theme::Rgba;
 use ui::color_picker::parse_hex_input;
 use ui::tokens::{TRAFFIC_LIGHTS_LEFT, TRAFFIC_LIGHTS_TOP};
@@ -361,6 +363,17 @@ impl Settings {
           .h(px(TITLEBAR_HEIGHT))
           .flex_none()
           .on_mouse_down(MouseButton::Left, on_titlebar_mouse_down),
+      )
+      .child(
+        div()
+          .px_2()
+          .pb_2()
+          // Lines up with the rows' text, which sits inside their 1 px focus ring.
+          .border_l_1()
+          .border_color(gpui::transparent_black())
+          .text_size(px(14.0))
+          .font_weight(FontWeight::SEMIBOLD)
+          .child("Settings"),
       )
       .children(rows)
   }
