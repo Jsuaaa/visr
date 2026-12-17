@@ -98,7 +98,7 @@ impl Workspace {
         self.reload_theme(window, cx);
         return;
       }
-      Action::OpenAppearance => {
+      Action::OpenSettings => {
         self.toggle_appearance(window, cx);
         return;
       }

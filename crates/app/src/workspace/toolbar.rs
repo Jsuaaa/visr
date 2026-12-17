@@ -236,9 +236,9 @@ impl Workspace {
       .child(menu_separator(menu_colors))
       .child(
         menu_item(
-          "appearance",
-          "Appearance",
-          self.shortcut(Action::OpenAppearance),
+          "settings",
+          "Settings",
+          self.shortcut(Action::OpenSettings),
           true,
           menu_colors,
         )
