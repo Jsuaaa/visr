@@ -12,8 +12,10 @@ mod input;
 mod menu;
 mod setup;
 mod startup;
+mod stay_above;
 mod terminal_view;
 mod tree;
+mod wallpaper;
 mod workspace;
 
 use std::borrow::Cow;
