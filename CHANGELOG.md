@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Change the look from inside Visr: Settings (Cmd+, on macOS, Ctrl+Shift+, elsewhere, and in the app menu and the toolbar's menu) opens in its own window, which stays above Visr's, and its Appearance section lists the themes with a preview of their colors, makes a Custom theme from any built-in one with its main colors edited, and sets a wallpaper from an image on your computer, with dim
+- Set a wallpaper in `config.toml` with a `[wallpaper]` table: image and dim
+- A configured wallpaper shows only behind the terminals, which are see-through over it; the sidebar, side panel and menus keep the theme's colors
+- Four new built-in themes: `midnight` and `ember` (dark), `paper` and `mist` (light)
+
 ## [0.2.0] - 2026-11-26
 
 ### Added
