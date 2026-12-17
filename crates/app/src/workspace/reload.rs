@@ -51,12 +51,12 @@ impl Workspace {
     self._wallpaper_load = Some(cx.spawn(async move |this, cx| {
       let prepared = cx
         .background_executor()
-        .spawn(async move { wallpaper::prepare(&path) })
+        .spawn(async move { wallpaper::prepare(&path).map(wallpaper::to_render_image) })
         .await;
       let _ = this.update(cx, |workspace, cx| {
         match prepared {
-          Ok(pixels) => {
-            workspace.set_wallpaper_image(Some(wallpaper::to_render_image(pixels)), cx);
+          Ok(image) => {
+            workspace.set_wallpaper_image(Some(image), cx);
             workspace.wallpaper_error = None;
           }
           Err(error) => {

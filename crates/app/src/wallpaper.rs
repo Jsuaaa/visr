@@ -142,10 +142,11 @@ fn conversion_failure(source: &Path, why: impl fmt::Display) -> String {
   )
 }
 
-/// Wraps decoded pixels for GPUI, which wants BGRA, so red and blue swap places.
+/// Wraps decoded pixels for GPUI, which wants BGRA, so red and blue swap places. Touches every
+/// pixel: run it on the background executor.
 pub(crate) fn to_render_image(mut pixels: RgbaImage) -> Arc<RenderImage> {
-  for pixel in pixels.pixels_mut() {
-    pixel.0.swap(0, 2);
+  for pixel in pixels.chunks_exact_mut(4) {
+    pixel.swap(0, 2);
   }
   Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
