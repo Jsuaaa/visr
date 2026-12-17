@@ -1,4 +1,4 @@
-//! Drawing the Appearance section of the settings window: the styles, the colors and the
+//! Drawing the Appearance section of the settings window: the themes, the colors and the
 //! wallpaper.
 
 use gpui::{Div, ElementId, Stateful};
@@ -6,12 +6,12 @@ use ui::color_picker::ColorPicker;
 use ui::slider::Slider;
 use ui::tokens::MIN_HIT_HEIGHT;
 
-use super::appearance::{DIM_RANGE, DIM_STEP, Role, dim_label, style_label};
+use super::appearance::{DIM_RANGE, DIM_STEP, Role, dim_label, theme_label};
 use super::appearance_write::CUSTOM_THEME;
 use super::settings::Settings;
 use super::*;
 
-/// The size of a color's swatch and of the dot that marks the chosen style.
+/// The size of a color's swatch and of the dot that marks the chosen theme.
 const MARK_SIZE: f32 = 12.0;
 
 /// A row that can be clicked and reached with the keyboard: a ring shows where the keyboard is.
@@ -150,13 +150,13 @@ impl Settings {
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
-    let mut rows = self.render_styles(workspace, colors, window, cx);
+    let mut rows = self.render_themes(workspace, colors, window, cx);
     rows.extend(self.render_colors(workspace, colors, window, cx));
     rows.extend(self.render_wallpaper(workspace, colors, window, cx));
     rows
   }
 
-  fn render_styles(
+  fn render_themes(
     &self,
     workspace: &Workspace,
     colors: Colors,
@@ -164,11 +164,11 @@ impl Settings {
     cx: &Context<Self>,
   ) -> Vec<Row> {
     let title = Row::plain(section_title("Theme", colors));
-    let Some(styles) = &self.styles else {
+    let Some(list) = &self.themes else {
       return vec![title, Row::plain(note("Loading themes…", colors))];
     };
     let base = |name: &str| {
-      styles
+      list
         .bases
         .iter()
         .find(|(base, _)| *base == name)
@@ -180,15 +180,15 @@ impl Settings {
     };
     let custom = ThemeChoice::Named(CUSTOM_THEME.to_string());
     // Custom shows Default's colors until it exists, as that is what picking it makes.
-    let custom_colors = styles.custom.as_ref().or_else(|| base("default"));
+    let custom_colors = list.custom.as_ref().or_else(|| base("default"));
     let choices = std::iter::once((
       "Match system".to_string(),
       ThemeChoice::System,
       base(system),
     ))
-    .chain(styles.themes.iter().map(|(name, theme)| {
+    .chain(list.named.iter().map(|(name, theme)| {
       (
-        style_label(name),
+        theme_label(name),
         ThemeChoice::Named(name.clone()),
         Some(theme),
       )
@@ -200,12 +200,12 @@ impl Settings {
     )));
     let choices =
       choices
-        .zip(&styles.handles)
+        .zip(&list.handles)
         .enumerate()
         .map(|(index, ((label, choice, theme), handle))| {
           let selected = workspace.config.theme == choice;
           let row = option_row(
-            ("appearance-style", index),
+            ("appearance-theme", index),
             handle,
             selected,
             colors,
@@ -226,7 +226,7 @@ impl Settings {
             if is_custom {
               settings.pick_custom(cx);
             } else {
-              settings.pick_style(choice.clone(), cx);
+              settings.pick_theme(choice.clone(), cx);
             }
           }));
           Row::new(row, handle.is_focused(window))
@@ -241,7 +241,7 @@ impl Settings {
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
-    // Colors are Custom's own: the other styles are only picked.
+    // Colors are Custom's own: the other themes are only picked.
     let custom =
       matches!(&workspace.config.theme, ThemeChoice::Named(name) if name == CUSTOM_THEME);
     let Some(theme) = workspace.theme.as_ref().filter(|_| custom) else {
@@ -261,7 +261,7 @@ impl Settings {
       div()
         .text_size(px(12.0))
         .text_color(colors.text_muted)
-        .child(base.map_or_else(|| "Edited".to_string(), style_label)),
+        .child(base.map_or_else(|| "Edited".to_string(), theme_label)),
     )
     .on_click(cx.listener(|settings, _, _, cx| {
       settings.choosing_base = !settings.choosing_base;
@@ -269,11 +269,11 @@ impl Settings {
     }));
     let based_on = Row::new(based_on, self.handles.base.is_focused(window));
     let bases = self
-      .styles
+      .themes
       .as_ref()
       .filter(|_| self.choosing_base)
       .into_iter()
-      .flat_map(|styles| styles.bases.iter().zip(&styles.base_handles).enumerate())
+      .flat_map(|list| list.bases.iter().zip(&list.base_handles).enumerate())
       .map(|(index, ((name, _), handle))| {
         let selected = base == Some(*name);
         let row = option_row(
@@ -285,7 +285,7 @@ impl Settings {
         )
         // Indented under "Based on", the row it opened from.
         .ml(px(MARK_SIZE + 8.0))
-        .child(style_label(name))
+        .child(theme_label(name))
         .on_click(cx.listener(move |settings, _, window, cx| {
           settings.start_custom_from(index, window, cx);
         }));

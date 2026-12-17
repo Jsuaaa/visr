@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use config::{Config, ThemeChoice, Wallpaper};
 use theme::Theme;
 
-/// The theme the Custom style is saved as: `themes/custom.toml`.
+/// The name Custom is saved under: `themes/custom.toml`.
 pub(super) const CUSTOM_THEME: &str = "custom";
 
 /// Changes made in memory that are not in a file yet. Kept together so a slider moved right after
@@ -16,7 +16,7 @@ pub(super) const CUSTOM_THEME: &str = "custom";
 pub(super) struct Pending {
   /// A theme picked from the list. Without one, saved colors make Custom the theme.
   pub(super) choice: Option<ThemeChoice>,
-  /// The Custom style's colors as edited; written to `themes/custom.toml`.
+  /// Custom's colors as edited; written to `themes/custom.toml`.
   pub(super) theme: Option<Theme>,
   /// The wallpaper table as it should be, `Some(None)` for removed.
   pub(super) wallpaper: Option<Option<Wallpaper>>,
@@ -74,7 +74,7 @@ impl Pending {
   }
 }
 
-/// Saves `pending`. Colors go to `themes/custom.toml`, which `config.toml` then names; a style
+/// Saves `pending`. Colors go to `themes/custom.toml`, which `config.toml` then names; a theme
 /// pick and the wallpaper go to `config.toml`. A `custom.toml` the person wrote by hand is never
 /// overwritten: the save fails and says so.
 pub(super) fn write(
@@ -90,7 +90,7 @@ pub(super) fn write(
   let before = text.clone();
   if let Some(theme) = &pending.theme {
     let path = themes_dir.join(format!("{CUSTOM_THEME}.toml"));
-    if std::fs::read_to_string(&path).is_ok_and(|text| !theme::is_panel_owned(&text)) {
+    if std::fs::read_to_string(&path).is_ok_and(|text| !theme::is_written_by_visr(&text)) {
       return Err(format!(
         "Couldn't save your custom colors: {} wasn't written by Visr. Rename that file to edit \
          Custom here.",
@@ -195,7 +195,7 @@ mod tests {
     let dir = temp_dir("write-rewrites-custom");
     let (config, themes) = (dir.join("config.toml"), dir.join("themes"));
     std::fs::create_dir_all(&themes).expect("folder");
-    let earlier = format!("{}\n[meta]\nname = \"custom\"\n", theme::PANEL_HEADER);
+    let earlier = format!("{}\n[meta]\nname = \"custom\"\n", theme::VISR_HEADER);
     std::fs::write(themes.join("custom.toml"), earlier).expect("write");
     let pending = Pending {
       theme: Some(edited_theme()),
@@ -297,7 +297,7 @@ mod tests {
     };
     write(&pending, &config, &themes).expect("saves");
     let file = std::fs::read_to_string(themes.join("custom.toml")).expect("theme file");
-    assert!(theme::is_panel_owned(&file));
+    assert!(theme::is_written_by_visr(&file));
     assert_eq!(theme::parse(&file).expect("parses").theme, edited_theme());
     let text = std::fs::read_to_string(&config).expect("config");
     assert!(

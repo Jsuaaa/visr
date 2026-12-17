@@ -1,4 +1,4 @@
-//! Appearance edits: styles, colors and wallpaper, saved to config.toml and a user theme.
+//! Appearance edits: themes, colors and wallpaper, saved to config.toml and a user theme.
 //!
 //! A change shows at once, in memory, and is written to disk a moment later off the UI thread.
 //! The settings window draws the controls (see `appearance_view`).
@@ -22,7 +22,7 @@ pub(super) const DIM_RANGE: RangeInclusive<f32> = -1.0..=1.0;
 /// How far one step of the dim slider moves.
 pub(super) const DIM_STEP: f32 = 0.05;
 
-/// The theme colors the settings window lets a person change.
+/// The colors of Custom the settings window lets a person change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
   Background,
@@ -98,9 +98,9 @@ impl Role {
 }
 
 impl Workspace {
-  /// Picks a style from the list: "Match system" or a theme by name. It shows at once and is
+  /// Picks a theme from the list: "Match system" or a theme by name. It shows at once and is
   /// written to `config.toml` right away.
-  pub(super) fn pick_style(
+  pub(super) fn pick_theme(
     &mut self,
     choice: ThemeChoice,
     window: &mut Window,
@@ -116,8 +116,8 @@ impl Workspace {
     self.schedule_appearance_write(Duration::ZERO, cx);
   }
 
-  /// Makes Custom the style, with `colors` as its colors, and saves it right away. Used to create
-  /// Custom and to start it again from another style.
+  /// Makes Custom the theme, with `colors` as its colors, and saves it right away. Used to create
+  /// Custom and to start it again from another theme.
   pub(super) fn use_custom(&mut self, colors: Theme, cx: &mut Context<Self>) {
     self.config.theme = ThemeChoice::Named(CUSTOM_THEME.to_string());
     self.apply_theme(&colors, cx);
@@ -276,7 +276,7 @@ impl Workspace {
 }
 
 /// A theme name as a label: `tokyo_night` is "Tokyo night".
-pub(super) fn style_label(name: &str) -> String {
+pub(super) fn theme_label(name: &str) -> String {
   let spaced = name.replace('_', " ");
   let mut letters = spaced.chars();
   match letters.next() {
@@ -328,8 +328,8 @@ mod tests {
 
   #[test]
   fn labels_read_as_words() {
-    assert_eq!(style_label("default_light"), "Default light");
-    assert_eq!(style_label("midnight"), "Midnight");
+    assert_eq!(theme_label("default_light"), "Default light");
+    assert_eq!(theme_label("midnight"), "Midnight");
     assert_eq!(dim_label(0.0), "None");
     assert_eq!(dim_label(0.35), "35% darker");
     assert_eq!(dim_label(-0.2), "20% lighter");

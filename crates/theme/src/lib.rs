@@ -12,9 +12,9 @@ const EMBER_SOURCE: &str = include_str!("../themes/ember.toml");
 const PAPER_SOURCE: &str = include_str!("../themes/paper.toml");
 const MIST_SOURCE: &str = include_str!("../themes/mist.toml");
 
-/// The first line of every theme file the appearance panel writes. The panel only rewrites files
-/// that start with it, so a theme the person wrote by hand is never overwritten.
-pub const PANEL_HEADER: &str = "# Written by Visr's appearance panel.";
+/// The first line of every theme file Visr's settings write. Visr only rewrites files that start
+/// with it, so a theme the person wrote by hand is never overwritten.
+pub const VISR_HEADER: &str = "# Written by Visr's settings.";
 
 /// A color as written in a theme file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,12 +217,12 @@ pub fn builtin_names() -> &'static [&'static str] {
   ]
 }
 
-/// Whether `text` is a theme file written by the appearance panel.
-pub fn is_panel_owned(text: &str) -> bool {
-  text.lines().next() == Some(PANEL_HEADER)
+/// Whether `text` is a theme file written by Visr's settings.
+pub fn is_written_by_visr(text: &str) -> bool {
+  text.lines().next() == Some(VISR_HEADER)
 }
 
-/// A theme as a complete theme file: the panel header, then every role. Reading it back with
+/// A theme as a complete theme file: Visr's header, then every role. Reading it back with
 /// `parse` gives the same theme.
 pub fn to_toml(theme: &Theme, name: &str) -> String {
   let appearance = match theme.appearance {
@@ -230,7 +230,7 @@ pub fn to_toml(theme: &Theme, name: &str) -> String {
     Appearance::Light => "light",
   };
   let mut out = format!(
-    "{PANEL_HEADER}\n\n[meta]\nname = {}\nappearance = \"{appearance}\"\n\n[ui]\n",
+    "{VISR_HEADER}\n\n[meta]\nname = {}\nappearance = \"{appearance}\"\n\n[ui]\n",
     Value::String(name.to_string())
   );
   let ui = &theme.ui;
@@ -573,10 +573,10 @@ mod tests {
   }
 
   #[test]
-  fn to_toml_is_marked_as_panel_owned() {
+  fn to_toml_is_marked_as_written_by_visr() {
     let text = to_toml(&default_theme(Appearance::Dark).theme, "x");
-    assert!(is_panel_owned(&text));
-    assert!(!is_panel_owned(DEFAULT_SOURCE));
+    assert!(is_written_by_visr(&text));
+    assert!(!is_written_by_visr(DEFAULT_SOURCE));
   }
 
   #[test]

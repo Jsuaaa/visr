@@ -12,7 +12,7 @@ use theme::Rgba;
 use ui::color_picker::parse_hex_input;
 use ui::tokens::{TRAFFIC_LIGHTS_LEFT, TRAFFIC_LIGHTS_TOP};
 
-use super::appearance::{Role, style_label};
+use super::appearance::{Role, theme_label};
 use super::appearance_view::option_row;
 use super::appearance_write::CUSTOM_THEME;
 use super::*;
@@ -56,15 +56,15 @@ pub(super) struct ColorEdit {
 }
 
 /// The themes the window lists, once they have been read, with a focus handle each.
-pub(super) struct Styles {
+pub(super) struct ThemeList {
   /// Every theme but Custom, which has a row of its own, by name, with its colors.
-  pub(super) themes: Vec<(String, theme::Theme)>,
+  pub(super) named: Vec<(String, theme::Theme)>,
   /// "Match system" first, then one per theme, then Custom.
   pub(super) handles: Vec<FocusHandle>,
   /// Custom's colors, `None` until `themes/custom.toml` exists. Picking Custom reads that file
   /// when there is one, instead of starting over.
   pub(super) custom: Option<theme::Theme>,
-  /// The built-in styles Custom can start from, read once.
+  /// The built-in themes Custom can start from, read once.
   pub(super) bases: Vec<(&'static str, theme::Theme)>,
   pub(super) base_handles: Vec<FocusHandle>,
 }
@@ -104,9 +104,9 @@ pub(super) struct Settings {
   /// The window as a whole, so a click on empty space still puts the keyboard in it.
   focus: FocusHandle,
   /// `None` while the folder of themes is read.
-  pub(super) styles: Option<Styles>,
+  pub(super) themes: Option<ThemeList>,
   pub(super) editing: Option<ColorEdit>,
-  /// The list of styles Custom can start from is open.
+  /// The list of themes Custom can start from is open.
   pub(super) choosing_base: bool,
   pub(super) handles: Handles,
   /// The scrolling part of the section.
@@ -216,7 +216,7 @@ impl Settings {
       workspace,
       section: Section::Appearance,
       focus,
-      styles: None,
+      themes: None,
       editing: None,
       choosing_base: false,
       handles: Handles::new(cx),
@@ -231,19 +231,19 @@ impl Settings {
 
   fn loaded(
     &mut self,
-    mut themes: Vec<(String, theme::Theme)>,
+    mut named: Vec<(String, theme::Theme)>,
     theme: theme::Theme,
     bases: Vec<(&'static str, theme::Theme)>,
     cx: &mut Context<Self>,
   ) {
-    let custom = themes
+    let custom = named
       .iter()
       .position(|(name, _)| name == CUSTOM_THEME)
-      .map(|index| themes.remove(index).1);
-    let handles = (0..themes.len() + 2).map(|_| tab_stop(cx)).collect();
+      .map(|index| named.remove(index).1);
+    let handles = (0..named.len() + 2).map(|_| tab_stop(cx)).collect();
     let base_handles = bases.iter().map(|_| tab_stop(cx)).collect();
-    self.styles = Some(Styles {
-      themes,
+    self.themes = Some(ThemeList {
+      named,
       handles,
       custom,
       bases,
@@ -269,41 +269,41 @@ impl Settings {
       .update(cx, |workspace, _, cx| edit(workspace, cx));
   }
 
-  /// Picks a style. The open color editor closes, as its color belongs to the old style.
-  pub(super) fn pick_style(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
+  /// Picks a theme. The open color editor closes, as its color belongs to the old theme.
+  pub(super) fn pick_theme(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
     self.editing = None;
     self.choosing_base = false;
     let _ = self.workspace.update(cx, |workspace, window, cx| {
-      workspace.pick_style(choice, window, cx)
+      workspace.pick_theme(choice, window, cx)
     });
     cx.notify();
   }
 
   /// Picks Custom. The first time, it starts as a copy of Default.
   pub(super) fn pick_custom(&mut self, cx: &mut Context<Self>) {
-    let Some(styles) = self.styles.as_mut() else {
+    let Some(list) = self.themes.as_mut() else {
       return;
     };
-    if styles.custom.is_some() {
-      self.pick_style(ThemeChoice::Named(CUSTOM_THEME.to_string()), cx);
+    if list.custom.is_some() {
+      self.pick_theme(ThemeChoice::Named(CUSTOM_THEME.to_string()), cx);
       return;
     }
     let colors = theme::default_theme(theme::Appearance::Dark).theme;
     self.replace_custom(colors, cx);
   }
 
-  /// The built-in style Custom's colors match, or `None` once they have been edited.
+  /// The built-in theme Custom's colors match, or `None` once they have been edited.
   pub(super) fn base_name(&self, cx: &App) -> Option<&'static str> {
     let theme = self.theme(cx)?;
-    let styles = self.styles.as_ref()?;
-    styles
+    let list = self.themes.as_ref()?;
+    list
       .bases
       .iter()
       .find(|(_, colors)| colors == theme)
       .map(|(name, _)| *name)
   }
 
-  /// Starts Custom again from the built-in style at `index`. Edited colors would be lost, so it
+  /// Starts Custom again from the built-in theme at `index`. Edited colors would be lost, so it
   /// asks first, with Cancel as the default answer.
   pub(super) fn start_custom_from(
     &mut self,
@@ -312,9 +312,9 @@ impl Settings {
     cx: &mut Context<Self>,
   ) {
     let Some((name, colors)) = self
-      .styles
+      .themes
       .as_ref()
-      .and_then(|styles| styles.bases.get(index))
+      .and_then(|list| list.bases.get(index))
       .cloned()
     else {
       return;
@@ -323,7 +323,7 @@ impl Settings {
       self.replace_custom(colors, cx);
       return;
     }
-    let question = format!("Replace your custom colors with {}?", style_label(name));
+    let question = format!("Replace your custom colors with {}?", theme_label(name));
     let answer = window.prompt(
       PromptLevel::Warning,
       &question,
@@ -350,8 +350,8 @@ impl Settings {
   /// Keeps Custom's swatches in step with its colors, for when another theme is picked.
   fn note_custom_colors(&mut self, cx: &App) {
     let colors = self.theme(cx).cloned();
-    if let Some(styles) = self.styles.as_mut() {
-      styles.custom = colors;
+    if let Some(list) = self.themes.as_mut() {
+      list.custom = colors;
     }
   }
 

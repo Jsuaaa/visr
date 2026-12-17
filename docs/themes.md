@@ -50,7 +50,7 @@ focused pane edge, the accent, and the terminal's text, background, cursor and s
 Changes show at once and are saved a moment later. Wallpaper and theme changes edit `config.toml`
 in place and keep its comments and other keys. Custom is saved as a complete theme file,
 `themes/custom.toml`, and `theme = "custom"` is set. Visr starts that file with the line
-`# Written by Visr's appearance panel.` and rewrites only files that begin with it: if a
+`# Written by Visr's settings.` and rewrites only files that begin with it: if a
 `custom.toml` you wrote exists, Visr shows it as Custom but doesn't save over it. Remove that line
 to keep a file as it is. Built-in themes are never written to disk.
 
