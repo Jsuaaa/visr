@@ -24,18 +24,9 @@ sed "s/VERSION/$version/g" "$root/packaging/macos/Info.plist" > "$app/Contents/I
 
 "$root/scripts/licenses.sh" "$app/Contents/Resources"
 
-# The app icon is built from packaging/icon.png (1024 px, square and opaque) at every bundle, so
-# no .icns is kept. macOS 26 clips a full square to its own icon shape; a pre-rounded or
-# transparent icon would be shrunk into a gray tile instead.
-iconset="$(mktemp -d)/Visr.iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$root/packaging/icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z "$double" "$double" "$root/packaging/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/Visr.icns"
-rm -rf "$(dirname "$iconset")"
+# Assets.car is the icon of macOS 26 and later, Visr.icns the one of earlier versions. Both are
+# made by scripts/icons.sh.
+cp "$root/packaging/macos/Assets.car" "$root/packaging/macos/Visr.icns" "$app/Contents/Resources/"
 
 codesign --force --sign - "$app"
 
