@@ -36,8 +36,8 @@ own.
 
 The Appearance section of the Settings window (the `open_settings` shortcut, `cmd-,` on macOS and
 `ctrl-shift-,` elsewhere, also in the app menu on macOS and in the toolbar's menu) changes all of
-this without editing a file. Settings opens in a window of its own that you can move anywhere,
-and the terminals show each change while it stays open. It lists
+this without editing a file. Settings opens in a window of its own that stays above Visr's
+window, and the terminals show each change while it stays open. It lists
 "Match system" and every theme it finds, edits nine colors (the background and sidebar, text,
 muted text, the focused pane edge, the accent, and the terminal's text, background, cursor and
 selection), and sets the wallpaper: it copies the image you choose into `wallpapers/` next to

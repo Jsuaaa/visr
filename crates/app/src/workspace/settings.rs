@@ -14,6 +14,7 @@ use ui::tokens::{TRAFFIC_LIGHTS_LEFT, TRAFFIC_LIGHTS_TOP};
 use super::appearance::Role;
 use super::appearance_view::option_row;
 use super::*;
+use crate::stay_above::{NativeWindow, keep_above};
 
 const WINDOW_WIDTH: f32 = 720.0;
 const WINDOW_HEIGHT: f32 = 560.0;
@@ -149,6 +150,11 @@ pub(crate) fn open_settings(cx: &mut App) {
   let Ok(handle) = opened else {
     return;
   };
+  let parent = workspace.update(cx, |_, window, _| NativeWindow::of(window));
+  let child = handle.update(cx, |_, window, _| NativeWindow::of(window));
+  if let (Ok(Some(child)), Ok(Some(parent))) = (child, parent) {
+    keep_above(child, parent);
+  }
   cx.set_global(SettingsWindow(handle));
 }
 

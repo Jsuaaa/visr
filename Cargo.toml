@@ -23,6 +23,7 @@ ui = { path = "crates/ui" }
 toml = "1.2.1"
 toml_edit = "0.25.19"
 notify = "8.2.2"
+raw-window-handle = "0.6.2"
 
 [profile.release]
 strip = "symbols"

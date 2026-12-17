@@ -6101,6 +6101,7 @@ dependencies = [
  "hc-proto",
  "image",
  "notify",
+ "raw-window-handle",
  "serde_json",
  "term",
  "theme",
