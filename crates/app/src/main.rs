@@ -6,6 +6,8 @@
 mod about;
 mod assets;
 mod connection;
+#[cfg(test)]
+mod design_rules;
 #[cfg(target_os = "macos")]
 mod dock;
 mod editors;
