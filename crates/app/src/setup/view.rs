@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use config::{Config, ThemeChoice};
+use config::{Config, LoadedTheme};
 use gpui::{
   AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, SharedString, Subscription,
   Window, div, prelude::*, px,
@@ -108,8 +108,9 @@ pub(crate) struct Setup {
   /// The setup going out, before the app takes the window.
   leaving: Option<Tween>,
   _task: Option<gpui::Task<()>>,
-  /// Follows the system between dark and light while no theme is named in `config.toml`.
+  /// Follows the system between dark and light with the theme of each.
   _appearance: Subscription,
+  _theme_load: Option<gpui::Task<()>>,
 }
 
 fn no_build_message(os: &str, arch: &str) -> String {
@@ -251,13 +252,20 @@ impl Setup {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let follows_system = launch.config.theme == ThemeChoice::System;
-    let appearance = cx.observe_window_appearance(window, move |_, window, cx| {
-      if follows_system {
-        let theme = theme::default_theme(system_appearance(window.appearance())).theme;
-        install_theme(&theme, cx);
-        cx.notify();
-      }
+    let choice = launch.config.theme.clone();
+    let appearance = cx.observe_window_appearance(window, move |setup, window, cx| {
+      let system = system_appearance(window.appearance());
+      let choice = choice.clone();
+      setup._theme_load = Some(cx.spawn(async move |this, cx| {
+        let loaded = cx
+          .background_executor()
+          .spawn(async move { LoadedTheme::load(&choice, system, &config::themes_dir()) })
+          .await;
+        let _ = this.update(cx, |_, cx| {
+          install_theme(&loaded.theme, cx);
+          cx.notify();
+        });
+      }));
     });
     let mut setup = Self {
       reason,
@@ -274,6 +282,7 @@ impl Setup {
       leaving: None,
       _task: None,
       _appearance: appearance,
+      _theme_load: None,
     };
     setup.check(window, cx);
     setup
