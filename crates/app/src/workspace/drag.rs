@@ -62,7 +62,7 @@ impl Workspace {
     let (bounds, pointer) = (event.bounds, event.event.position);
     let y = (pointer.y - bounds.top()) / bounds.size.height;
     let dragged = event.drag(cx).key.clone();
-    let items = sidebar_items(&self.layout, &self.terminals);
+    let items = self.sidebar_items();
     let spot = drop_spot(&items, &dragged, Hover { line: over, y });
     self.aim(spot, cx);
   }
@@ -79,7 +79,7 @@ impl Workspace {
       return;
     }
     let dragged = event.drag(cx).key.clone();
-    let items = sidebar_items(&self.layout, &self.terminals);
+    let items = self.sidebar_items();
     let spot = dropped(&items, &dragged, &spot).map(|_| spot);
     self.aim(spot, cx);
   }

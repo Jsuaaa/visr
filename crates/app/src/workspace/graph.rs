@@ -1,6 +1,6 @@
-//! A folder's sessions drawn as a graph in place of the panes.
+//! A folder's sessions, or a single one, drawn as a graph in place of the panes.
 
-use app_state::graph::{Graph, Spot, Toward, activity, folder_graph, node_label};
+use app_state::graph::{self, Graph, Spot, Toward, activity, node_label};
 use app_state::{indicator, indicator_word};
 use ui::icons::ICON_GRAPH;
 use ui::tokens::{MIN_HIT_HEIGHT, PANE_BORDER_WIDTH, PANE_RADIUS, RADIUS_MD};
@@ -35,10 +35,10 @@ const NODE_WIDTH_RANGE: (f32, f32) = (NODE_WIDTH, 3.0 * NODE_WIDTH);
 /// The strip on a card's right edge that takes the pointer to resize it.
 const RESIZE_STRIP: f32 = 8.0;
 
-/// The graph drawn in place of the panes: which folder, what it shows, and its fade.
+/// The graph drawn in place of the panes: whose sessions, what it shows, and its fade.
 pub(super) struct GraphView {
-  /// The folder shown and its graph; `None` when it was opened with no folder to show.
-  folder: Option<(FolderId, Graph)>,
+  /// Whose sessions are shown and their graph; `None` when it was opened with no terminal open.
+  shown: Option<(Scope, Graph)>,
   /// The node the keyboard acts on.
   selected: Option<String>,
   /// Still drawn while it fades out after closing.
@@ -117,19 +117,23 @@ impl Workspace {
     self.graph.as_ref().is_some_and(|view| view.open)
   }
 
-  /// Opens the active tab's folder's graph, or closes the open one. The caller runs `changed`.
+  /// Opens the graph of the active tab's folder, or of its session outside folders, or closes the open one. The caller runs `changed`.
   pub(super) fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if self.graph_open() {
       self.close_graph();
     } else {
-      self.open_graph(self.active_folder(), window, cx);
+      let scope = match self.active_folder() {
+        Some(folder) => Some(Scope::Folder(folder)),
+        None => self.active_row().map(Scope::Row),
+      };
+      self.open_graph(scope, window, cx);
     }
   }
 
-  /// Opens `folder`'s graph, or switches to it.
+  /// Opens the graph of `scope`, or switches to it.
   pub(super) fn open_graph(
     &mut self,
-    folder: Option<FolderId>,
+    scope: Option<Scope>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
@@ -139,16 +143,19 @@ impl Workspace {
       Some(view) => view.fade.retarget(1.0, now, motion::duration()),
       None => Tween::new(0.0, 1.0, now, motion::duration()),
     };
-    let items = sidebar_items(&self.layout, &self.terminals);
-    let folder = folder.and_then(|id| Some((id, folder_graph(&items, id, &self.terminals)?)));
-    let selected = folder
+    let items = self.sidebar_items();
+    let shown = scope.and_then(|scope| {
+      let graph = graph::graph(&items, &scope, &self.terminals)?;
+      Some((scope, graph))
+    });
+    let selected = shown
       .as_ref()
       .and_then(|(_, graph)| graph.pick(self.layout.focused()));
-    let card_width = folder.as_ref().map_or(NODE_WIDTH, |(_, graph)| {
+    let card_width = shown.as_ref().map_or(NODE_WIDTH, |(_, graph)| {
       self.fitted_card_width(graph, &items, window)
     });
     self.graph = Some(GraphView {
-      folder,
+      shown,
       selected,
       card_width,
       open: true,
@@ -169,19 +176,19 @@ impl Workspace {
     view.fade = view.fade.retarget(0.0, Instant::now(), motion::duration());
   }
 
-  /// Recomputes the open graph. A folder that is gone closes it.
+  /// Recomputes the open graph. A folder or a session that is gone closes it.
   pub(super) fn refresh_graph(&mut self, window: &Window) {
-    let Some(id) = self
+    let Some(scope) = self
       .graph
       .as_ref()
       .filter(|view| view.open)
-      .and_then(|view| view.folder.as_ref())
-      .map(|(id, _)| *id)
+      .and_then(|view| view.shown.as_ref())
+      .map(|(scope, _)| scope.clone())
     else {
       return;
     };
-    let items = sidebar_items(&self.layout, &self.terminals);
-    let Some(fresh) = folder_graph(&items, id, &self.terminals) else {
+    let items = self.sidebar_items();
+    let Some(fresh) = graph::graph(&items, &scope, &self.terminals) else {
       self.close_graph();
       return;
     };
@@ -189,7 +196,7 @@ impl Workspace {
     let Some(view) = self.graph.as_mut() else {
       return;
     };
-    let Some((_, graph)) = &mut view.folder else {
+    let Some((_, graph)) = &mut view.shown else {
       return;
     };
     view.card_width = card_width;
@@ -217,7 +224,13 @@ impl Workspace {
     if !self.graph_open() || !live {
       return;
     }
-    self.layout.show(address);
+    let is_open = self.layout.shown().contains(&address);
+    if is_open || self.terminals.owner(address).is_none() {
+      self.layout.show(address);
+    } else {
+      // Never in place of a pane: the subagent goes away when it ends or is left.
+      self.layout.new_tab(address);
+    }
     self.close_graph();
     self.changed(window, cx);
   }
@@ -254,7 +267,7 @@ impl Workspace {
     let Some(view) = self.graph.as_mut() else {
       return true;
     };
-    let (Some((_, graph)), Some(from)) = (&view.folder, view.selected.as_deref()) else {
+    let (Some((_, graph)), Some(from)) = (&view.shown, view.selected.as_deref()) else {
       return true;
     };
     if let Some(next) = graph.step(from, toward) {
@@ -401,11 +414,14 @@ impl Workspace {
     let view = self.graph.as_ref()?;
     let colors = Colors::active(cx);
     let open = view.open;
-    let title = view
-      .folder
-      .as_ref()
-      .and_then(|(id, _)| self.layout.folder(*id))
-      .map_or_else(|| "Graph".to_string(), |folder| folder.name.clone());
+    let title = match view.shown.as_ref().map(|(scope, _)| scope) {
+      Some(Scope::Folder(id)) => self.layout.folder(*id).map(|folder| folder.name.clone()),
+      Some(Scope::Row(row)) => {
+        find_row(items, row).map(|entry| entry_label(&self.layout, &self.terminals, entry))
+      }
+      None => None,
+    };
+    let title = title.unwrap_or_else(|| "Graph".to_string());
     let close = icon_button("close-graph", colors)
       .child(icon(ICON_CLOSE, colors.text_muted, IconSize::Small))
       .when(open, |button| {
@@ -434,8 +450,8 @@ impl Workspace {
       })
       .child(div().flex_1().min_w_0().truncate().child(title))
       .child(close);
-    let body = match &view.folder {
-      None => graph_message("Open a session in a folder to see its graph.", colors),
+    let body = match &view.shown {
+      None => graph_message("Open a terminal to see its graph.", colors),
       Some((_, graph)) if graph.nodes().next().is_none() => {
         graph_message("This folder has no sessions yet.", colors)
       }
@@ -501,14 +517,21 @@ impl Workspace {
     Some(overlay.into_any_element())
   }
 
-  /// The folder row's button that shows or hides this folder's graph.
-  pub(super) fn graph_button(&self, folder: FolderId, cx: &mut Context<Self>) -> AnyElement {
+  /// The button of a sidebar line that shows or hides its graph.
+  pub(super) fn graph_button(&self, scope: Scope, cx: &mut Context<Self>) -> AnyElement {
     let colors = Colors::active(cx);
-    let shown = self
-      .graph
-      .as_ref()
-      .is_some_and(|view| view.open && view.folder.as_ref().is_some_and(|(id, _)| *id == folder));
+    let shown = self.graph.as_ref().is_some_and(|view| {
+      view.open
+        && view
+          .shown
+          .as_ref()
+          .is_some_and(|(shown, _)| *shown == scope)
+    });
     let label = if shown { "Hide graph" } else { "Show graph" };
+    let id = match &scope {
+      Scope::Folder(folder) => format!("graph-{folder}"),
+      Scope::Row(row) => format!("graph-row-{row}"),
+    };
     // As wide as the close slot beside it, and taller than drawn so it is easy to hit.
     let drawn = div()
       .size(px(CLOSE_SLOT))
@@ -522,7 +545,7 @@ impl Workspace {
       })
       .child(small_icon(ICON_GRAPH, colors.text_muted, IconSize::Small));
     div()
-      .id(SharedString::from(format!("graph-{folder}")))
+      .id(SharedString::from(id))
       .group("graph-button")
       .h(px(MIN_HIT_HEIGHT))
       .flex_none()
@@ -540,7 +563,7 @@ impl Workspace {
           workspace.close_graph();
           workspace.changed(window, cx);
         } else {
-          workspace.open_graph(Some(folder), window, cx);
+          workspace.open_graph(Some(scope.clone()), window, cx);
         }
       }))
       .child(drawn)

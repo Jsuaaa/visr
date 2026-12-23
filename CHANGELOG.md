@@ -9,9 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- See a folder's sessions, and the subagents they start, as a graph that shows what each one is
-  doing, and open any of them from there
-- Open or close the active folder's graph with Cmd+G / Ctrl+Shift+G
+- See a folder's sessions, or a single terminal, with the subagents they start, as a graph that
+  shows what each one is doing, and open any of them from there
+- Open or close the graph with Cmd+G / Ctrl+Shift+G
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
 - Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
   dragged to widen it further, or double-clicked to reset it
@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Subagents show only in the graph, not in the sidebar; the session they work for turns to the blocked color when one of them needs you
 - Use Solar Linear icons for interface controls and Settings sections while keeping file icons and editor logos
 - **Breaking:** Visr always follows the system, with a theme you pick for dark and another for light, in Settings or as `dark` and `light` in a `[theme]` table in `config.toml`; an earlier `theme = "…"` line is used only while the system has that theme's appearance
 - Dark and light each have a Custom theme of their own

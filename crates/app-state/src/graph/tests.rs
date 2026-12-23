@@ -3,7 +3,7 @@
 use super::*;
 use crate::layout::Axis;
 use crate::layout::testing::{core, folder, id, layout_with, top};
-use crate::sidebar::sidebar_items;
+use crate::sidebar::{Subagents, sidebar_items};
 use hc_proto::types::{Status, StatusState, TerminalState};
 
 fn terminal<'a>(terminals: &'a mut Terminals, address: &str) -> &'a mut hc_proto::types::Terminal {
@@ -21,11 +21,14 @@ fn started(terminals: &mut Terminals, child: &str, parent: &str) {
 fn base() -> (Vec<SidebarItem>, Terminals) {
   let terminals = core(&["t1", "t2", "t3", "t4", "t5"]);
   let layout = layout_with(&[], vec![folder(1, false, &["t1", "t2"]), top("t3")]);
-  (sidebar_items(&layout, &terminals), terminals)
+  (
+    sidebar_items(&layout, &terminals, Subagents::InGraph),
+    terminals,
+  )
 }
 
 fn graph_of(items: &[SidebarItem], terminals: &Terminals) -> Graph {
-  folder_graph(items, id(1), terminals).expect("folder 1 exists")
+  graph(items, &Scope::Folder(id(1)), terminals).expect("folder 1 exists")
 }
 
 fn names(row: &[&str]) -> Vec<String> {
@@ -59,7 +62,7 @@ fn the_graph_holds_the_folders_sessions_in_sidebar_order() {
 #[test]
 fn a_missing_folder_has_no_graph() {
   let (items, terminals) = base();
-  assert_eq!(folder_graph(&items, id(9), &terminals), None);
+  assert_eq!(graph(&items, &Scope::Folder(id(9)), &terminals), None);
 }
 
 #[test]
@@ -94,16 +97,16 @@ fn children_of_one_session_sit_side_by_side_by_address() {
 }
 
 #[test]
-fn a_subagent_filed_in_another_folder_stays_out() {
+fn a_subagent_goes_with_its_session_wherever_it_was_filed() {
   let mut terminals = core(&["t1", "t2", "t3", "t4", "t5"]);
   started(&mut terminals, "t4", "t1");
   let layout = layout_with(
     &[],
     vec![folder(1, false, &["t1", "t2"]), folder(2, false, &["t4"])],
   );
-  let items = sidebar_items(&layout, &terminals);
+  let items = sidebar_items(&layout, &terminals, Subagents::InGraph);
   let graph = graph_of(&items, &terminals);
-  assert!(!graph.nodes().any(|node| node == "t4"));
+  assert_eq!(graph.lines, vec![line("t1", "t4")]);
 }
 
 #[test]
@@ -193,12 +196,12 @@ fn selection_stays_or_falls_back() {
       folder(2, false, &[]),
     ],
   );
-  let items = sidebar_items(&layout, &terminals);
+  let items = sidebar_items(&layout, &terminals, Subagents::InGraph);
   let graph = graph_of(&items, &terminals);
   assert_eq!(graph.pick(["t4"]), Some("t4".to_string()));
   assert_eq!(graph.pick(["t9", "t2"]), Some("t2".to_string()));
   assert_eq!(graph.pick(["t9", "t3"]), Some("t1".to_string()));
-  let empty = folder_graph(&items, id(2), &terminals).expect("folder 2 exists");
+  let empty = super::graph(&items, &Scope::Folder(id(2)), &terminals).expect("folder 2 exists");
   assert_eq!(empty.pick(["t1"]), None);
 }
 
@@ -220,7 +223,7 @@ fn a_node_reads_like_its_own_row() {
   layout.new_tab("t2");
   layout.split(Axis::Horizontal, "t3");
   layout.tabs[0].name = Some("pair".into());
-  let items = sidebar_items(&layout, &terminals);
+  let items = sidebar_items(&layout, &terminals, Subagents::InGraph);
   let label = |address| node_label(&layout, &terminals, &items, address);
   assert_eq!(label("t1"), "api");
   assert_eq!(label("t2"), "claude");
@@ -244,11 +247,32 @@ fn activity_prefers_the_title_then_the_message() {
 fn sessions_that_name_each_other_as_parent_still_make_a_graph() {
   let mut terminals = core(&["t1", "t2", "t3", "t4", "t5"]);
   let layout = layout_with(&[], vec![folder(1, false, &["t1", "t2", "t4"])]);
-  let items = sidebar_items(&layout, &terminals);
+  let items = sidebar_items(&layout, &terminals, Subagents::InGraph);
   started(&mut terminals, "t1", "t4");
   started(&mut terminals, "t4", "t1");
   let graph = graph_of(&items, &terminals);
   let mut nodes: Vec<&str> = graph.nodes().collect();
   nodes.sort_unstable();
   assert_eq!(nodes, ["t1", "t2", "t4"]);
+}
+
+#[test]
+fn a_session_outside_folders_has_a_graph_of_its_own() {
+  let (items, mut terminals) = base();
+  started(&mut terminals, "t4", "t3");
+  let graph = graph(&items, &Scope::Row("t3".into()), &terminals).expect("t3 has a row");
+  assert_eq!(graph.rows, vec![names(&["t3"]), names(&["t4"])]);
+  assert!(graph.unconnected.is_empty());
+}
+
+#[test]
+fn a_subagent_that_failed_stays_under_its_session() {
+  let (items, mut terminals) = base();
+  started(&mut terminals, "t4", "t1");
+  let child = terminal(&mut terminals, "t4");
+  child.state = TerminalState::Finished;
+  child.exit_code = Some(1);
+  assert_eq!(graph_of(&items, &terminals).lines, vec![line("t1", "t4")]);
+  terminal(&mut terminals, "t4").exit_code = Some(0);
+  assert!(graph_of(&items, &terminals).lines.is_empty());
 }

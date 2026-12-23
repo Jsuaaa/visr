@@ -8,7 +8,7 @@ use super::*;
 
 /// The name a folder starts with, until its rename ends.
 const NEW_FOLDER_NAME: &str = "New folder";
-/// The close slot at a sidebar line's end; the folder's graph button beside it is as wide.
+/// The close slot at a sidebar line's end; the graph button beside it is as wide.
 pub(super) const CLOSE_SLOT: f32 = 20.0;
 
 /// What a row does when opened, with the workspace it acts on.
@@ -30,7 +30,7 @@ struct SidebarRow {
   in_folder: bool,
   /// What clicking the row does.
   on_open: Option<OnOpen>,
-  /// Drawn just before the close slot. Only folders have one.
+  /// Drawn just before the close slot, for a folder and a session with subagents.
   graph_button: Option<AnyElement>,
 }
 
@@ -62,21 +62,37 @@ pub(super) fn visible_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
 }
 
 impl Workspace {
-  /// The active tab's row: its first terminal.
+  /// Where subagents show.
+  pub(super) fn subagents(&self) -> Subagents {
+    Subagents::InGraph
+  }
+
+  /// The sidebar's lines, in order.
+  pub(super) fn sidebar_items(&self) -> Vec<SidebarItem> {
+    sidebar_items(&self.layout, &self.terminals, self.subagents())
+  }
+
+  /// The active tab's row: its first terminal, or the session its subagent works for when the
+  /// subagent has no row.
   pub(super) fn active_row(&self) -> Option<String> {
+    if self.subagents() == Subagents::InGraph
+      && let Some(owner) = active_owner(&self.layout, &self.terminals)
+    {
+      return Some(owner.to_string());
+    }
     let tab = self.layout.active()?;
     tab.root.leaves().first().map(|first| first.to_string())
   }
 
   /// The row a terminal is in, at the top level or in a folder.
   pub(super) fn find_row(&self, row: &str) -> Option<Entry> {
-    find_row(&sidebar_items(&self.layout, &self.terminals), row).cloned()
+    find_row(&self.sidebar_items(), row).cloned()
   }
 
   /// The folder the active tab is in, if any.
   pub(super) fn active_folder(&self) -> Option<FolderId> {
     let row = self.active_row()?;
-    folder_of(&sidebar_items(&self.layout, &self.terminals), &row)
+    folder_of(&self.sidebar_items(), &row)
   }
 
   /// Moves a row one step, into and out of folders as it meets their edges; nothing when it
@@ -127,7 +143,7 @@ impl Workspace {
     &mut self,
     edit: impl FnOnce(&[SidebarItem]) -> Option<Vec<SidebarItem>>,
   ) -> bool {
-    let items = sidebar_items(&self.layout, &self.terminals);
+    let items = self.sidebar_items();
     let Some(items) = edit(&items) else {
       return false;
     };
@@ -349,9 +365,26 @@ impl Workspace {
       .into_any_element()
   }
 
-  /// The dot a row shows; see `row_indicator`.
+  /// The dot a row shows; see `row_indicator`. A subagent that needs a person shows on its
+  /// session's row while it has none of its own.
   fn row_dot(&self, entry: &Entry) -> Indicator {
+    if self.subagents() == Subagents::InGraph && has_blocked_subagent(entry, &self.terminals) {
+      return Indicator::NeedsYou;
+    }
     row_indicator(entry, &self.terminals)
+  }
+
+  /// Whether the row is the active tab's, or the session's whose subagent is open.
+  fn is_active_row(&self, entry: &Entry) -> bool {
+    self
+      .active_row()
+      .is_some_and(|row| entry.terminals().contains(&row.as_str()))
+  }
+
+  /// The graph button of a row whose session has subagents.
+  fn row_graph_button(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+    let first = entry.terminals().first()?.to_string();
+    has_subagents(entry, &self.terminals).then(|| self.graph_button(Scope::Row(first), cx))
   }
 
   pub(super) fn render_tab_row(
@@ -383,7 +416,7 @@ impl Workspace {
       name: entry_label(&self.layout, &self.terminals, entry),
       dot: Some(self.row_dot(entry)),
       blocked: None,
-      is_active: index == self.layout.active_tab,
+      is_active: self.is_active_row(entry),
       is_live: true,
       in_folder,
       on_open: Some(Box::new(move |workspace, window, cx| {
@@ -391,7 +424,7 @@ impl Workspace {
         workspace.layout.select_tab(index);
         workspace.changed(window, cx);
       })),
-      graph_button: None,
+      graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
   }
@@ -412,7 +445,7 @@ impl Workspace {
       name: entry_label(&self.layout, &self.terminals, entry),
       dot: Some(self.row_dot(entry)),
       blocked: None,
-      is_active: false,
+      is_active: self.is_active_row(entry),
       is_live,
       in_folder,
       on_open: is_live.then(|| -> OnOpen {
@@ -422,7 +455,7 @@ impl Workspace {
           workspace.changed(window, cx);
         })
       }),
-      graph_button: None,
+      graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
   }
@@ -442,10 +475,7 @@ impl Workspace {
     } else {
       (None, None)
     };
-    let holds_active_tab = folder
-      .rows
-      .iter()
-      .any(|entry| matches!(entry, Entry::Tab { index, .. } if *index == self.layout.active_tab));
+    let holds_active_tab = folder.rows.iter().any(|entry| self.is_active_row(entry));
     let id = folder.id;
     let content = SidebarRow {
       key: SidebarKey::Folder(id),
@@ -460,7 +490,7 @@ impl Workspace {
         workspace.layout.toggle_folder(id);
         workspace.changed(window, cx);
       })),
-      graph_button: Some(self.graph_button(id, cx)),
+      graph_button: Some(self.graph_button(Scope::Folder(id), cx)),
     };
     self.sidebar_row(content, cx)
   }

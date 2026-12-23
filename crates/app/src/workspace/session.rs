@@ -154,8 +154,22 @@ impl Workspace {
       Notice::Heartbeat | Notice::Other { .. } => {}
     }
     for address in panes_to_close(&self.layout, &self.terminals) {
-      if !self.is_closing(&address) {
-        self.close_pane(&address, window, cx);
+      if self.is_closing(&address) {
+        continue;
+      }
+      // An open subagent that ended gives way to the session it worked for.
+      let alone = self.layout.focused() == Some(address.as_str())
+        && self
+          .layout
+          .active()
+          .is_some_and(|tab| tab.root.leaves().len() == 1);
+      let owner = self.terminals.owner(&address).map(str::to_string);
+      match owner.filter(|_| alone && self.subagents() == Subagents::InGraph) {
+        Some(owner) => {
+          self.layout.stop_showing(&address);
+          self.layout.show(&owner);
+        }
+        None => self.close_pane(&address, window, cx),
       }
     }
     // Saving only on a real change: a save is itself a `doc` event, so saving on every notice

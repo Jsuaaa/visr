@@ -8,15 +8,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use app_state::graph::Scope;
 use app_state::layout::{Axis, Branch, FolderId, Layout, Node, split_size};
 use app_state::sidebar::{
-  Direction, DropSpot, Hover, SidebarFolder, SidebarItem, SidebarKey, drop_spot, dropped, find_row,
-  folder_of, moved_folder, moved_row, moved_to_folder, moved_to_new_folder, removed_from_folder,
-  sidebar_items, with_new_folder,
+  Direction, DropSpot, Hover, SidebarFolder, SidebarItem, SidebarKey, Subagents, active_owner,
+  close_left_subagents, drop_spot, dropped, find_row, folder_of, moved_folder, moved_row,
+  moved_to_folder, moved_to_new_folder, removed_from_folder, sidebar_items, with_new_folder,
 };
 use app_state::{
-  Entry, Indicator, Terminals, blocked_label, clean_exits, display_name, entry_label, most_urgent,
-  panes_to_close, row_indicator,
+  Entry, Indicator, Terminals, blocked_label, clean_exits, display_name, entry_label,
+  has_blocked_subagent, has_subagents, most_urgent, panes_to_close, row_indicator,
 };
 use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
@@ -274,7 +275,7 @@ pub(crate) struct Workspace {
   closing_pane: Option<ClosingPane>,
   /// A pane drawn over the rest of its tab, as if alone.
   zoom: Option<Zoom>,
-  /// A folder's graph drawn in place of the panes, or on its way out.
+  /// A graph drawn in place of the panes, or on its way out.
   graph: Option<graph::GraphView>,
   /// Where the person dragged graph cards, by address, in the graph's own coordinates. Kept
   /// until Visr quits, so a graph opened again shows them where they were left.
@@ -614,6 +615,9 @@ impl Workspace {
   /// After any layout change: refresh the open graph, save the layout, match the panes to the
   /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.subagents() == Subagents::InGraph {
+      close_left_subagents(&mut self.layout, &self.terminals);
+    }
     self.refresh_graph(window);
     self.sync_panes(window, cx);
     self.save();

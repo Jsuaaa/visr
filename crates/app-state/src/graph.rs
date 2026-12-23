@@ -1,4 +1,4 @@
-//! A folder's sessions as a graph: who is in it, the subagents they started, and where each
+//! Sessions as a graph: a folder's or a single one, the subagents they started, and where each
 //! sits.
 
 use std::collections::HashSet;
@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use hc_proto::types::{Terminal, TerminalState};
 
 use crate::layout::{FolderId, Layout};
-use crate::sidebar::{SidebarItem, find_row, folder_of};
+use crate::sidebar::{SidebarItem, find_row};
 use crate::{Terminals, display_name, entry_label};
 
 /// A line from a session to a subagent it started.
@@ -16,7 +16,15 @@ pub struct Line {
   pub to: String,
 }
 
-/// A folder's sessions laid out: rows of sessions with lines, top down, then the rest.
+/// Whose sessions a graph shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+  Folder(FolderId),
+  /// The sidebar row that holds this terminal.
+  Row(String),
+}
+
+/// Sessions laid out: rows of sessions with lines, top down, then the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Graph {
   /// Sessions with at least one line. A session sits one row below the one that started it.
@@ -43,22 +51,21 @@ pub enum Toward {
   Right,
 }
 
-/// The sessions of `folder` and the subagents they started, laid out as a graph. `None` when
-/// `folder` isn't in `items`.
-pub fn folder_graph(
-  items: &[SidebarItem],
-  folder: FolderId,
-  terminals: &Terminals,
-) -> Option<Graph> {
-  let held = items.iter().find_map(|item| match item {
-    SidebarItem::Folder(held) if held.id == folder => Some(held),
-    _ => None,
-  })?;
+/// The sessions in `scope` and the subagents they started, laid out as a graph. `None` when the
+/// folder or the row isn't in `items`.
+pub fn graph(items: &[SidebarItem], scope: &Scope, terminals: &Terminals) -> Option<Graph> {
+  let rows = match scope {
+    Scope::Folder(id) => items.iter().find_map(|item| match item {
+      SidebarItem::Folder(held) if held.id == *id => Some(held.rows.as_slice()),
+      _ => None,
+    })?,
+    Scope::Row(address) => std::slice::from_ref(find_row(items, address)?),
+  };
   let mut order: Vec<&str> = Vec::new();
   let mut seen: HashSet<&str> = HashSet::new();
-  let members = held.rows.iter().flat_map(|entry| entry.terminals());
+  let members = rows.iter().flat_map(|entry| entry.terminals());
   for member in members {
-    walk(member, items, folder, terminals, &mut seen, &mut order);
+    walk(member, terminals, &mut seen, &mut order);
   }
 
   let parent_of = |address: &str| line_parent(address, &seen, terminals);
@@ -185,12 +192,9 @@ pub fn activity(terminal: &Terminal) -> Option<&str> {
     .find(|text| !text.is_empty())
 }
 
-/// Visits `address`, then the live subagents it started, by address, each once. A subagent filed
-/// in another folder is left out, with everything under it.
+/// Visits `address`, then the subagents it started, by address, each once.
 fn walk<'a>(
   address: &'a str,
-  items: &[SidebarItem],
-  folder: FolderId,
   terminals: &'a Terminals,
   seen: &mut HashSet<&'a str>,
   order: &mut Vec<&'a str>,
@@ -202,17 +206,16 @@ fn walk<'a>(
   let mut children: Vec<&str> = terminals
     .list()
     .iter()
-    .filter(|child| child.state == TerminalState::Live && child.parent.as_deref() == Some(address))
+    .filter(|child| child.parent.as_deref() == Some(address) && !terminals.is_leaving(child))
     .map(|child| child.address.as_str())
-    .filter(|child| folder_of(items, child).is_none_or(|held| held == folder))
     .collect();
   children.sort_unstable();
   for child in children {
-    walk(child, items, folder, terminals, seen, order);
+    walk(child, terminals, seen, order);
   }
 }
 
-/// The node that started `address`, when both are live and the line can be drawn.
+/// The node that started `address`, when it is still live and the line can be drawn.
 fn line_parent<'a>(
   address: &str,
   nodes: &HashSet<&str>,
@@ -220,7 +223,7 @@ fn line_parent<'a>(
 ) -> Option<&'a str> {
   let child = terminals.get(address)?;
   let parent = terminals.get(child.parent.as_deref()?)?;
-  let live = child.state == TerminalState::Live && parent.state == TerminalState::Live;
+  let live = parent.state == TerminalState::Live;
   (live && nodes.contains(parent.address.as_str())).then_some(parent.address.as_str())
 }
 

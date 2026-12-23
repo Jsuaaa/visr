@@ -52,7 +52,7 @@ impl Render for Workspace {
     {
       self.graph = None;
     }
-    let items = sidebar_items(&self.layout, &self.terminals);
+    let items = self.sidebar_items();
     self.track_motion(&items, now);
     let zooming = self.zoom.as_ref().is_some_and(|zoom| !zoom.tween.done(now));
     let resizing = !self.sidebar.done(now)

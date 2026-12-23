@@ -59,6 +59,26 @@ impl Terminals {
       .find(|terminal| terminal.address == address)
   }
 
+  /// The session that `address` works for: the one at the top of the terminals that started each
+  /// other. `None` when nothing live started it, so it is a session of its own.
+  pub fn owner(&self, address: &str) -> Option<&str> {
+    let mut current = self.get(address)?;
+    let mut owner = None;
+    // Bounded, as terminals that name each other as parent have no top.
+    for _ in 0..self.terminals.len() {
+      let parent = current
+        .parent
+        .as_deref()
+        .and_then(|parent| self.get(parent));
+      let Some(parent) = parent.filter(|parent| parent.state == TerminalState::Live) else {
+        return owner;
+      };
+      owner = Some(parent.address.as_str());
+      current = parent;
+    }
+    None
+  }
+
   /// Applies one event; events at or before the last applied sequence are ignored.
   pub fn apply(&mut self, event: &Event) {
     if event.seq <= self.seq {
@@ -235,6 +255,29 @@ pub fn blocked_label(indicators: impl IntoIterator<Item = Indicator>) -> Option<
     1..=BLOCKED_COUNT_CAP => Some(count.to_string()),
     _ => Some(format!("{BLOCKED_COUNT_CAP}+")),
   }
+}
+
+/// Whether a subagent of one of the row's terminals needs a person. The row says so for it while
+/// the sidebar doesn't list subagents.
+pub fn has_blocked_subagent(entry: &Entry, terminals: &Terminals) -> bool {
+  let members = entry.terminals();
+  terminals
+    .list()
+    .iter()
+    .filter(|terminal| indicator(terminal) == Indicator::NeedsYou)
+    .filter_map(|terminal| terminals.owner(&terminal.address))
+    .any(|owner| members.contains(&owner))
+}
+
+/// Whether one of the row's terminals started another one.
+pub fn has_subagents(entry: &Entry, terminals: &Terminals) -> bool {
+  let members = entry.terminals();
+  terminals.list().iter().any(|terminal| {
+    !terminals.is_leaving(terminal)
+      && terminals
+        .owner(&terminal.address)
+        .is_some_and(|owner| members.contains(&owner))
+  })
 }
 
 /// The dot a sidebar row shows: a loose terminal's own, or the most urgent of a tab's panes.
