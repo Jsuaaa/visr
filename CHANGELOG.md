@@ -56,6 +56,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sidebar folders animate when they close as well as when they open
 - Changing the dark or light theme keeps the other choice, and editing Custom preserves colors reloaded from disk
 - A wallpaper is one picture across all the panes of a split, instead of repeating in each
 - The screen that installs herdr-core switches between dark and light with the system, as the rest of the app does

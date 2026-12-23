@@ -19,10 +19,10 @@ impl Workspace {
     self.config.window.see_through().map_or(1.0, chrome_opacity)
   }
 
-  /// Grows in lines new on the sidebar, as the rows of a folder just opened, and drops the
-  /// motions that are done.
+  /// Tracks folder expansion and grows in new sidebar lines.
   fn track_motion(&mut self, items: &[SidebarItem], now: Instant) {
-    let lines = visible_keys(items);
+    track_folders(items, &mut self.folder_motion, now, motion::duration());
+    let lines = sidebar_keys(items);
     if let Some(known) = &self.known_rows {
       for line in lines.difference(known) {
         let tween = Tween::new(0.0, 1.0, now, motion::duration());
@@ -32,6 +32,30 @@ impl Workspace {
     self.row_motion.retain(|_, tween| !tween.done(now));
     self.known_rows = Some(lines);
   }
+}
+
+/// Retargets a folder from its current expansion, including when it reverses mid-animation.
+fn track_folders(
+  items: &[SidebarItem],
+  motions: &mut HashMap<FolderId, Tween>,
+  now: Instant,
+  duration: Duration,
+) {
+  let mut present = HashSet::new();
+  for item in items {
+    let SidebarItem::Folder(folder) = item else {
+      continue;
+    };
+    present.insert(folder.id);
+    let target = f32::from(!folder.collapsed);
+    let tween = motions
+      .entry(folder.id)
+      .or_insert_with(|| Tween::settled(target));
+    if tween.target() != target {
+      *tween = tween.retarget(target, now, duration);
+    }
+  }
+  motions.retain(|id, _| present.contains(id));
 }
 
 impl Render for Workspace {
@@ -85,6 +109,7 @@ impl Render for Workspace {
     let fading = !self.entrance.done(now)
       || self.panel_switch.is_some()
       || !self.row_motion.is_empty()
+      || self.folder_motion.values().any(|tween| !tween.done(now))
       || self.menu.as_ref().is_some_and(|menu| !menu.shown.done(now))
       || self
         .toolbar_menu
@@ -293,5 +318,79 @@ impl Render for Workspace {
             )),
         )
       }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn collapsing_a_folder_does_not_make_its_rows_new_on_reopening() {
+    let id: FolderId = serde_json::from_str("1").expect("a folder id is a number");
+    let mut folder = SidebarFolder {
+      id,
+      name: "folder".into(),
+      collapsed: false,
+      rows: vec![Entry::Loose("t1".into())],
+    };
+    let open = sidebar_keys(&[SidebarItem::Folder(folder.clone())]);
+    folder.collapsed = true;
+    let closed = sidebar_keys(&[SidebarItem::Folder(folder)]);
+    assert!(open.contains(&SidebarKey::Row("t1".into())));
+    assert_eq!(open, closed);
+  }
+
+  #[test]
+  fn folder_motion_reverses_without_jumping_and_respects_reduced_motion() {
+    let id: FolderId = serde_json::from_str("1").expect("a folder id is a number");
+    let mut folder = SidebarFolder {
+      id,
+      name: "folder".into(),
+      collapsed: false,
+      rows: Vec::new(),
+    };
+    let mut motions = HashMap::new();
+    let start = Instant::now();
+    let duration = Duration::from_millis(200);
+    track_folders(
+      &[SidebarItem::Folder(folder.clone())],
+      &mut motions,
+      start,
+      duration,
+    );
+    assert_eq!(motions[&id].value(start), 1.0);
+
+    folder.collapsed = true;
+    track_folders(
+      &[SidebarItem::Folder(folder.clone())],
+      &mut motions,
+      start,
+      duration,
+    );
+    let halfway = start + Duration::from_millis(100);
+    let closing = motions[&id].value(halfway);
+    assert!(closing > 0.0 && closing < 1.0);
+
+    folder.collapsed = false;
+    track_folders(
+      &[SidebarItem::Folder(folder.clone())],
+      &mut motions,
+      halfway,
+      duration,
+    );
+    assert_eq!(motions[&id].value(halfway), closing);
+    assert_eq!(motions[&id].value(halfway + duration), 1.0);
+
+    folder.collapsed = true;
+    track_folders(
+      &[SidebarItem::Folder(folder)],
+      &mut motions,
+      halfway,
+      Duration::ZERO,
+    );
+    assert_eq!(motions[&id].value(halfway), 0.0);
+    track_folders(&[], &mut motions, halfway, duration);
+    assert!(motions.is_empty());
   }
 }

@@ -46,17 +46,15 @@ pub(super) fn indicator_color(indicator: Indicator, colors: Colors) -> Hsla {
   }
 }
 
-/// The sidebar's lines on screen: top-level rows, folders, and the rows of open folders.
-pub(super) fn visible_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
+/// The sidebar's lines, including the rows inside closed folders.
+pub(super) fn sidebar_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
   let mut keys = HashSet::new();
   for item in items {
     match item {
       SidebarItem::Row(entry) => keys.extend(row_key(entry)),
       SidebarItem::Folder(folder) => {
         keys.insert(SidebarKey::Folder(folder.id));
-        if !folder.collapsed {
-          keys.extend(folder.rows.iter().filter_map(row_key));
-        }
+        keys.extend(folder.rows.iter().filter_map(row_key));
       }
     }
   }
@@ -614,17 +612,39 @@ impl Workspace {
         SidebarItem::Folder(folder) => {
           let key = SidebarKey::Folder(folder.id);
           let line = self.render_folder_row(folder, cx);
-          lines.push(self.grow_in(&key, line, now));
-          if folder.collapsed {
+          let motion = self.folder_motion.get(&folder.id);
+          let expanded = motion.map_or(f32::from(!folder.collapsed), |tween| tween.value(now));
+          if expanded <= 0.0 {
+            lines.push(self.grow_in(&key, line, now));
             continue;
           }
-          // Grows in with its folder, so a folder just made comes in as one.
+          let moving = motion.is_some_and(|tween| !tween.done(now));
+          let mut children = Vec::new();
           if folder.rows.is_empty() {
-            lines.push(self.grow_in(&key, self.no_sessions(folder.id, cx), now));
+            children.push(self.grow_in(&key, self.no_sessions(folder.id, cx), now));
           }
           for entry in &folder.rows {
-            lines.extend(self.render_entry(entry, true, now, cx));
+            children.extend(self.render_entry(entry, true, now, cx));
           }
+          let height =
+            ROW_HEIGHT * children.len() as f32 + LINE_GAP * children.len().saturating_sub(1) as f32;
+          let contents = div()
+            .flex()
+            .flex_col()
+            .gap(px(LINE_GAP))
+            .overflow_hidden()
+            .when(moving, |contents| contents.h(px(height * expanded)))
+            .children(children);
+          lines.push(
+            div()
+              .flex_none()
+              .flex()
+              .flex_col()
+              .gap(px(LINE_GAP * expanded))
+              .child(self.grow_in(&key, line, now))
+              .child(contents)
+              .into_any_element(),
+          );
         }
       }
     }
