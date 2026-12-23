@@ -192,6 +192,8 @@ pub(crate) struct Workspace {
   split_bounds: Rc<RefCell<HashMap<Vec<Branch>, Bounds<Pixels>>>>,
   dragging: Option<(Vec<Branch>, Axis)>,
   config: Config,
+  /// Pixels the shortcuts added to the terminals' font size, until Visr quits.
+  font_zoom: f32,
   /// The config file is invalid; the last good config stays in use.
   config_error: Option<String>,
   /// What the applied config and theme left out, in full sentences.
@@ -427,6 +429,7 @@ impl Workspace {
       split_bounds: Rc::default(),
       dragging: None,
       config,
+      font_zoom: 0.0,
       config_error,
       theme_notice,
       wallpaper: None,

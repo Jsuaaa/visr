@@ -101,7 +101,11 @@ pub(super) fn graph_effect(action: Action) -> GraphEffect {
     | Action::SelectTab(_)
     | Action::MoveTabUp
     | Action::MoveTabDown => GraphEffect::CloseGraphFirst,
-    Action::Copy | Action::Paste => GraphEffect::Ignored,
+    Action::Copy
+    | Action::Paste
+    | Action::IncreaseFontSize
+    | Action::DecreaseFontSize
+    | Action::ResetFontSize => GraphEffect::Ignored,
     Action::MoveToNewFolder
     | Action::NewFolder
     | Action::ToggleFolder

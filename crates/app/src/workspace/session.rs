@@ -92,10 +92,10 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) -> Option<Pane> {
     let size = self.started_sizes.remove(&address);
+    let font = self.drawn_font();
     let attachment =
-      TerminalView::attach(&self.client, address.clone(), size, &self.config, window).ok()?;
-    let config = &self.config;
-    let view = cx.new(|cx| TerminalView::new(attachment, config, window, cx));
+      TerminalView::attach(&self.client, address.clone(), size, &font, window).ok()?;
+    let view = cx.new(|cx| TerminalView::new(attachment, &font, window, cx));
     let printed = address.clone();
     let output = cx.subscribe(&view, move |workspace, _, _: &Output, cx| {
       workspace.note_output(&printed, cx);

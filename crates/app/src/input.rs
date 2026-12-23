@@ -1,20 +1,41 @@
-//! GPUI keystrokes to the bytes the terminal program expects.
+//! GPUI keystrokes, the mouse and dropped files, as the input the terminal program expects.
+
+use std::path::{Path, PathBuf};
 
 use gpui::Keystroke;
 use term::keys::{Key, Mods, encode};
 
+/// The systems whose keyboards and shells differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Platform {
+  MacOs,
+  Windows,
+}
+
+impl Platform {
+  const CURRENT: Self = if cfg!(windows) {
+    Self::Windows
+  } else {
+    Self::MacOs
+  };
+}
+
 /// `None` when the keystroke isn't for the key-down path: platform shortcuts (cmd on macOS),
 /// a modifier on its own, or text, which the input handler types so IME and dead keys work.
 pub(crate) fn keystroke_bytes(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
-  keystroke_bytes_with(keystroke, app_cursor, cfg!(windows))
+  keystroke_bytes_with(keystroke, app_cursor, Platform::CURRENT)
 }
 
-/// `altgr_is_ctrl_alt`: this platform reports AltGr as ctrl and alt together (Windows).
 fn keystroke_bytes_with(
   keystroke: &Keystroke,
   app_cursor: bool,
-  altgr_is_ctrl_alt: bool,
+  platform: Platform,
 ) -> Option<Vec<u8>> {
+  if platform == Platform::MacOs
+    && let Some(bytes) = macos_editing_key(keystroke)
+  {
+    return Some(bytes.to_vec());
+  }
   let modifiers = keystroke.modifiers;
   if modifiers.platform {
     return None;
@@ -27,7 +48,7 @@ fn keystroke_bytes_with(
   if let Some(key) = named_key(&keystroke.key) {
     return Some(encode(key, mods, app_cursor));
   }
-  if is_composed(keystroke, altgr_is_ctrl_alt) {
+  if is_composed(keystroke, platform) {
     return None;
   }
   let c = match keystroke.key.as_str() {
@@ -43,17 +64,94 @@ fn keystroke_bytes_with(
   Some(encode(Key::Char(c), mods, app_cursor))
 }
 
+/// The keys that move and delete by word and by line in every macOS text field, as the control
+/// keys shells have for the same. The usual codes for them mean nothing to zsh, macOS's shell.
+/// These are the ones Ghostty sends.
+fn macos_editing_key(keystroke: &Keystroke) -> Option<&'static [u8]> {
+  let modifiers = keystroke.modifiers;
+  if modifiers.control || modifiers.shift {
+    return None;
+  }
+  match (modifiers.platform, modifiers.alt, keystroke.key.as_str()) {
+    (true, false, "backspace") => Some(b"\x15"),
+    (true, false, "left") => Some(b"\x01"),
+    (true, false, "right") => Some(b"\x05"),
+    (false, true, "left") => Some(b"\x1bb"),
+    (false, true, "right") => Some(b"\x1bf"),
+    _ => None,
+  }
+}
+
 /// Whether the keystroke typed text, which the input handler takes, rather than a key for the
 /// program. Composed text wins over meta, so option-2 types @ on Latin American Mac layouts. With
-/// ctrl held it is a control key, except for AltGr on a platform that reports it as ctrl+alt:
+/// ctrl held it is a control key, except for AltGr on Windows, which reports it as ctrl+alt:
 /// there a character the key doesn't already name (ignoring the case shift makes) is text.
-fn is_composed(keystroke: &Keystroke, altgr_is_ctrl_alt: bool) -> bool {
+fn is_composed(keystroke: &Keystroke, platform: Platform) -> bool {
   let modifiers = keystroke.modifiers;
   keystroke.key_char.as_deref().is_some_and(|typed| {
     if !modifiers.control {
       return true;
     }
-    altgr_is_ctrl_alt && modifiers.alt && !typed.eq_ignore_ascii_case(&keystroke.key)
+    platform == Platform::Windows && modifiers.alt && !typed.eq_ignore_ascii_case(&keystroke.key)
+  })
+}
+
+/// Files dropped on a terminal as text to type: their paths, ready for a shell, with spaces
+/// between them.
+pub(crate) fn dropped_paths(paths: &[PathBuf]) -> String {
+  dropped_paths_with(paths, Platform::CURRENT)
+}
+
+fn dropped_paths_with(paths: &[PathBuf], platform: Platform) -> String {
+  let quoted: Vec<String> = paths
+    .iter()
+    .filter_map(|path| quoted_path(path, platform))
+    .collect();
+  quoted.join(" ")
+}
+
+/// A path as one word of a shell command. `None` when it can't be typed safely: a control
+/// character in a name, such as a line break, would act as a key press, and on Windows some names
+/// have no quoting that both PowerShell and cmd respect.
+fn quoted_path(path: &Path, platform: Platform) -> Option<String> {
+  let path = path.to_str()?;
+  if path.chars().any(char::is_control) {
+    return None;
+  }
+  Some(match platform {
+    Platform::MacOs => {
+      let mut quoted = String::with_capacity(path.len());
+      for c in path.chars() {
+        if "\\ ()[]{}<>\"'`!#$&;|*?".contains(c) {
+          quoted.push('\\');
+        }
+        quoted.push(c);
+      }
+      quoted
+    }
+    // PowerShell expands these inside double quotes, and takes curly quotes for straight ones.
+    // Only single quotes keep them as they are, and cmd doesn't know those: there, what follows
+    // an & would run.
+    Platform::Windows if path.contains(['$', '`', '\u{201c}', '\u{201d}', '\u{201e}']) => {
+      if path.contains(['&', '|', '<', '>', '^', '%']) {
+        return None;
+      }
+      let mut quoted = String::from("'");
+      for c in path.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+          quoted.push(c);
+        }
+        quoted.push(c);
+      }
+      quoted.push('\'');
+      quoted
+    }
+    Platform::Windows
+      if path.contains(|c: char| !c.is_alphanumeric() && !r"\/:._-~".contains(c)) =>
+    {
+      format!("\"{path}\"")
+    }
+    Platform::Windows => path.to_string(),
   })
 }
 
@@ -117,4 +215,93 @@ fn named_key(key: &str) -> Option<Key> {
     _ => return key.strip_prefix('f')?.parse().ok().map(Key::F),
   };
   Some(named)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn bytes(keystroke: &'static str, platform: Platform) -> Option<Vec<u8>> {
+    let keystroke = Keystroke::parse(keystroke).expect("valid");
+    keystroke_bytes_with(&keystroke, false, platform)
+  }
+
+  #[test]
+  fn macos_editing_keys_reach_the_shell_as_the_ones_it_knows() {
+    for (keystroke, expected) in [
+      ("alt-backspace", &b"\x1b\x7f"[..]),
+      ("cmd-backspace", b"\x15"),
+      ("cmd-left", b"\x01"),
+      ("cmd-right", b"\x05"),
+      ("alt-left", b"\x1bb"),
+      ("alt-right", b"\x1bf"),
+      // With another modifier the key is the program's.
+      ("alt-shift-left", b"\x1b[1;4D"),
+    ] {
+      assert_eq!(
+        bytes(keystroke, Platform::MacOs).as_deref(),
+        Some(expected),
+        "{keystroke}"
+      );
+    }
+    assert_eq!(bytes("cmd-k", Platform::MacOs), None);
+  }
+
+  #[test]
+  fn windows_keeps_its_own_editing_keys() {
+    for (keystroke, expected) in [
+      ("alt-backspace", &b"\x1b\x7f"[..]),
+      ("ctrl-backspace", b"\x08"),
+      ("ctrl-left", b"\x1b[1;5D"),
+      ("alt-left", b"\x1b[1;3D"),
+    ] {
+      assert_eq!(
+        bytes(keystroke, Platform::Windows).as_deref(),
+        Some(expected),
+        "{keystroke}"
+      );
+    }
+    assert_eq!(bytes("cmd-backspace", Platform::Windows), None);
+  }
+
+  #[test]
+  fn dropped_files_are_typed_as_quoted_paths() {
+    let typed = |paths: &[&str], platform| {
+      let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+      dropped_paths_with(&paths, platform)
+    };
+    assert_eq!(
+      typed(
+        &["/a/Captura de pantalla (1).png", "/b/ñ.png"],
+        Platform::MacOs
+      ),
+      r"/a/Captura\ de\ pantalla\ \(1\).png /b/ñ.png"
+    );
+    assert_eq!(
+      typed(&["/a/$(x)'.png"], Platform::MacOs),
+      r"/a/\$\(x\)\'.png"
+    );
+    assert_eq!(
+      typed(&[r"C:\a\b.png", r"C:\a b\c.png"], Platform::Windows),
+      r#"C:\a\b.png "C:\a b\c.png""#
+    );
+    assert_eq!(
+      typed(&[r"C:\$(x)'s.png"], Platform::Windows),
+      r"'C:\$(x)''s.png'"
+    );
+    assert_eq!(
+      typed(&[r"C:\a&calc&.png"], Platform::Windows),
+      r#""C:\a&calc&.png""#
+    );
+    // No quotes keep this one from running calc in both PowerShell and cmd.
+    assert_eq!(
+      typed(&[r"C:\a$&calc&.png", r"C:\b.png"], Platform::Windows),
+      r"C:\b.png"
+    );
+    // A line break would run what was typed before it.
+    assert_eq!(
+      typed(&["/a/b\nrm.png", "/c.png"], Platform::MacOs),
+      "/c.png"
+    );
+  }
 }
