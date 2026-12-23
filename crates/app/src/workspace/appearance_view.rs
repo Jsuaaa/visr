@@ -208,7 +208,37 @@ impl Settings {
     rows.extend(self.render_colors(colors, window, cx));
     rows.extend(self.render_wallpaper(workspace, colors, window, cx));
     rows.extend(self.render_window(workspace, colors, window, cx));
+    rows.extend(self.render_sessions(workspace, colors, window, cx));
     rows
+  }
+
+  /// How sessions and their subagents are shown.
+  fn render_sessions(
+    &self,
+    workspace: &Workspace,
+    colors: Colors,
+    window: &Window,
+    cx: &Context<Self>,
+  ) -> Vec<Row> {
+    let handle = &self.handles.graph_view;
+    let this = cx.entity();
+    let graph_view = Switch::new(
+      "appearance-graph-view",
+      workspace.config.graph_view,
+      move |on, _, cx| this.update(cx, |settings, cx| settings.set_graph_view(on, cx)),
+    )
+    .track_focus(handle);
+    vec![
+      section_title("Sessions"),
+      Row::new(
+        setting_row("Graph view", graph_view),
+        handle.is_focused(window),
+      ),
+      Row::plain(setting_note(
+        "Shows subagents in a graph. When off, they are listed in the sidebar.",
+        colors,
+      )),
+    ]
   }
 
   /// How see-through Visr's window is: the opacity of its backgrounds, the terminals' and through

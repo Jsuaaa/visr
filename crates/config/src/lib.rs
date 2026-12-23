@@ -11,7 +11,9 @@ use toml::{Table, Value};
 
 mod edit;
 
-pub use edit::{set_font, set_keys, set_theme_choices, set_ui_font, set_wallpaper, set_window};
+pub use edit::{
+  set_font, set_graph_view, set_keys, set_theme_choices, set_ui_font, set_wallpaper, set_window,
+};
 
 const COMMON_DEFAULTS: &str = include_str!("../defaults/common.toml");
 #[cfg(target_os = "macos")]
@@ -46,6 +48,9 @@ pub struct Config {
   pub wallpaper: Option<Wallpaper>,
   /// How see-through the window is, from the `[window]` table.
   pub window: WindowLook,
+  /// Whether sessions and their subagents can be seen as a graph, from `graph_view`. Without it
+  /// subagents are listed in the sidebar.
+  pub graph_view: bool,
   /// What was left out of the file, ready to show to the person. Empty when all of it applied.
   pub messages: Vec<String>,
 }
@@ -224,6 +229,7 @@ struct RawConfig {
   keys: BTreeMap<String, String>,
   wallpaper: Option<RawWallpaper>,
   window: Option<RawWindow>,
+  graph_view: Option<bool>,
 }
 
 impl Config {
@@ -306,6 +312,7 @@ impl Config {
       keys,
       wallpaper,
       window,
+      graph_view: raw.graph_view.unwrap_or(true),
       messages,
     })
   }

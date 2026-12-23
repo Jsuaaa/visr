@@ -62,9 +62,13 @@ pub(super) fn visible_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
 }
 
 impl Workspace {
-  /// Where subagents show.
+  /// Where subagents show: in the sidebar when there is no graph to find them in.
   pub(super) fn subagents(&self) -> Subagents {
-    Subagents::InGraph
+    if self.config.graph_view {
+      Subagents::InGraph
+    } else {
+      Subagents::Listed
+    }
   }
 
   /// The sidebar's lines, in order.
@@ -384,7 +388,8 @@ impl Workspace {
   /// The graph button of a row whose session has subagents.
   fn row_graph_button(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
     let first = entry.terminals().first()?.to_string();
-    has_subagents(entry, &self.terminals).then(|| self.graph_button(Scope::Row(first), cx))
+    let shown = self.config.graph_view && has_subagents(entry, &self.terminals);
+    shown.then(|| self.graph_button(Scope::Row(first), cx))
   }
 
   pub(super) fn render_tab_row(
@@ -490,7 +495,10 @@ impl Workspace {
         workspace.layout.toggle_folder(id);
         workspace.changed(window, cx);
       })),
-      graph_button: Some(self.graph_button(Scope::Folder(id), cx)),
+      graph_button: self
+        .config
+        .graph_view
+        .then(|| self.graph_button(Scope::Folder(id), cx)),
     };
     self.sidebar_row(content, cx)
   }

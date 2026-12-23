@@ -172,6 +172,15 @@ impl Workspace {
     cx.notify();
   }
 
+  /// Follows the setting that turns the graph on or off: an open graph closes with it, and the
+  /// subagents move between the sidebar and the graph.
+  pub(super) fn graph_view_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if !self.config.graph_view {
+      self.close_graph();
+    }
+    self.changed(window, cx);
+  }
+
   /// Starts the fade out. The caller runs `changed`, which puts focus back on the pane.
   pub(super) fn close_graph(&mut self) {
     let Some(view) = self.graph.as_mut().filter(|view| view.open) else {

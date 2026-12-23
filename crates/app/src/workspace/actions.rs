@@ -246,7 +246,13 @@ impl Workspace {
     if self.renaming.is_some() {
       return;
     }
-    if let Some(action) = self.config.keys.action(&input::key_press(&event.keystroke)) {
+    let action = self
+      .config
+      .keys
+      .action(&input::key_press(&event.keystroke))
+      // With the graph view off its keys are the terminal's.
+      .filter(|action| *action != Action::ToggleGraph || self.config.graph_view);
+    if let Some(action) = action {
       cx.stop_propagation();
       self.run_action(action, window, cx);
       return;

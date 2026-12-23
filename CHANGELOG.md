@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
 - Graph cards show the logo of the model each agent uses, read from the sessions of Claude Code,
   Codex, OpenCode and pi, and its status as an icon that turns while it works
+- Turn the graph off in Settings → Appearance or with `graph_view = false` in `config.toml`, which
+  lists subagents in the sidebar again
 - Zoom the graph with a pinch, Cmd+scroll / Ctrl+scroll, the + and - keys or its buttons, and fit
   it to the window with 0
 - Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
