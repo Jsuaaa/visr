@@ -209,6 +209,7 @@ What there is, and when to use it:
 | A button in a bar or a header              | `button::ghost_button`, `button::icon_button`    |
 | An interface icon                          | `icons::icon` with Solar Linear and `IconSize`    |
 | The app's own icon                         | `icons::app_icon`                                |
+| The logo of an agent or a model            | `logos::Logo`                                    |
 | A setting that is on or off                | `switch::Switch`                                 |
 | A number in a range                        | `slider::Slider`                                 |
 | One of some choices                        | `select::Select`                                 |
@@ -217,7 +218,10 @@ What there is, and when to use it:
 | A color                                    | `color_picker::ColorPicker`, `swatch`            |
 | A link out of the app                      | `link::Link`                                     |
 | A shortcut                                 | `kbd::Kbd`                                       |
+| A hint on hover                            | `tooltip::tooltip`                               |
 | A count, or a state shown by color         | `badge::badge`, `badge::dot`                     |
+| A session's status as an icon              | `status::status_icon`                            |
+| A node of a graph                          | `node_card::node_card`                           |
 | Text outside a control                     | `text::{title, heading, group_label, note, caption}` |
 | A row of a list                            | `row::list_row`; `row::row_frame` if it isn't clicked |
 | A setting with its control                 | `row::setting_row`                               |

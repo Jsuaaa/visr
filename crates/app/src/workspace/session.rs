@@ -2,6 +2,7 @@
 //! terminals.
 
 use super::*;
+use crate::agents::Agent;
 
 impl Workspace {
   /// A new connection after the old one dropped: fresh state, and every pane attaches again.
@@ -21,6 +22,7 @@ impl Workspace {
       self.layout.stop_showing(&address);
     }
     self.remove_clean_exits();
+    self.reset_model_looks(cx);
     self.changed(window, cx);
   }
 
@@ -72,8 +74,10 @@ impl Workspace {
         None => self.layout.stop_showing(address),
       }
     }
-    // A row or folder being renamed keeps the keyboard until it is done.
+    // A row or folder being renamed keeps the keyboard until it is done, and the graph keeps it
+    // while it hides the panes.
     if self.renaming.is_none()
+      && !self.graph_open()
       && let Some(focused) = self.layout.focused()
       && let Some(pane) = self.panes.get(focused)
     {
@@ -128,7 +132,35 @@ impl Workspace {
           Change::Finished { .. } => finished = true,
           _ => {}
         }
+        let model_status = |terminals: &Terminals| {
+          let terminal = terminals.get(&event.terminal);
+          (
+            terminal.and_then(Agent::of),
+            terminal.and_then(|terminal| terminal.status.as_ref().map(|status| status.state)),
+          )
+        };
+        let before_status = model_status(&self.terminals);
         self.terminals.apply(&event);
+        match event.change {
+          Change::Restarted => self.forget_model(&event.terminal),
+          Change::Created(_) => {
+            self.forget_model(&event.terminal);
+            self.sync_model_looks(Some(&event.terminal), cx);
+          }
+          Change::Foreground(_) | Change::Finished { .. } | Change::Removed => {
+            self.sync_model_looks(Some(&event.terminal), cx);
+          }
+          Change::Status { .. } => {
+            let after_status = model_status(&self.terminals);
+            if before_status.0 != after_status.0 {
+              self.sync_model_looks(Some(&event.terminal), cx);
+            } else if before_status.1 != after_status.1 {
+              // An agent writes its session when it starts or ends a turn.
+              self.look_at_model(&event.terminal, cx);
+            }
+          }
+          _ => {}
+        }
         // What the panel shows follows the active terminal's folder, which changes with its
         // foreground program and status.
         let of_panel = matches!(
@@ -147,23 +179,40 @@ impl Workspace {
       Notice::Missed(params) => {
         if let Some(snapshot) = missed_snapshot(params) {
           self.terminals.reset(snapshot);
+          self.reset_model_looks(cx);
         }
       }
       Notice::Heartbeat | Notice::Other { .. } => {}
     }
     for address in panes_to_close(&self.layout, &self.terminals) {
-      if !self.is_closing(&address) {
-        self.close_pane(&address, window, cx);
+      if self.is_closing(&address) {
+        continue;
+      }
+      // An open subagent that ended gives way to the session it worked for.
+      let alone = self.layout.focused() == Some(address.as_str())
+        && self
+          .layout
+          .active()
+          .is_some_and(|tab| tab.root.leaves().len() == 1);
+      let owner = self.terminals.owner(&address).map(str::to_string);
+      match owner.filter(|_| alone && self.subagents() == Subagents::InGraph) {
+        Some(owner) => {
+          self.layout.stop_showing(&address);
+          self.layout.show(&owner);
+        }
+        None => self.close_pane(&address, window, cx),
       }
     }
     // Saving only on a real change: a save is itself a `doc` event, so saving on every notice
     // would never stop.
     if self.layout != before {
       self.changed(window, cx);
-    } else if reattach {
-      self.sync_panes(window, cx);
-      cx.notify();
     } else {
+      let graph_was_open = self.graph_open();
+      self.refresh_graph(window, cx);
+      if reattach || (graph_was_open && !self.graph_open()) {
+        self.sync_panes(window, cx);
+      }
       cx.notify();
     }
   }
@@ -195,23 +244,28 @@ impl Workspace {
     Some(terminal.address)
   }
 
-  /// Kills a live terminal; removes a finished one.
-  pub(super) fn close_address(&mut self, address: &str) {
-    if let Some(terminal) = self.terminals.get(address).cloned() {
-      self.end(&terminal);
-    }
-  }
-
-  /// Kills a live terminal, to be removed once it ends; removes a finished one.
-  fn end(&mut self, terminal: &Terminal) {
-    self.terminals.close(&terminal.address);
-    let params = TerminalParams {
-      terminal: terminal.address.clone(),
+  /// Kills a live terminal or removes a finished one. Returns whether its pane may close.
+  pub(super) fn close_address(&mut self, address: &str) -> bool {
+    let Some(terminal) = self.terminals.get(address) else {
+      return true;
     };
-    if terminal.state == TerminalState::Live {
-      let _ = self.client.call::<_, Terminal>("terminal.kill", &params);
+    let params = TerminalParams {
+      terminal: address.to_string(),
+    };
+    let ended = if terminal.state == TerminalState::Live {
+      self
+        .client
+        .call::<_, Terminal>("terminal.kill", &params)
+        .is_ok()
     } else {
-      let _ = self.client.call::<_, RemoveResult>("terminal.rm", &params);
+      self
+        .client
+        .call::<_, RemoveResult>("terminal.rm", &params)
+        .is_ok()
+    };
+    if ended {
+      self.terminals.close(address);
     }
+    ended
   }
 }

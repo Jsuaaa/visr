@@ -55,6 +55,17 @@ pub fn set_ui_font(text: &str, family: Option<&str>) -> Result<String, ConfigErr
   Ok(doc.to_string())
 }
 
+/// Writes `graph_view = false`, or removes the line for the default, which is on.
+pub fn set_graph_view(text: &str, on: bool) -> Result<String, ConfigError> {
+  let mut doc = parse(text)?;
+  if on {
+    remove_keeping_comment(&mut doc, "graph_view");
+  } else {
+    set_value(doc.as_table_mut(), "graph_view", false.into());
+  }
+  Ok(doc.to_string())
+}
+
 /// Writes the `[wallpaper]` table, or removes it for `None`. Other keys, comments and layout stay
 /// as they were.
 pub fn set_wallpaper(text: &str, wallpaper: Option<&Wallpaper>) -> Result<String, ConfigError> {
@@ -457,6 +468,14 @@ mod tests {
       Config::parse(&back).expect("valid").font,
       Config::defaults().font
     );
+  }
+
+  #[test]
+  fn the_graph_view_is_on_until_the_file_turns_it_off() {
+    assert!(Config::parse(HAND_WRITTEN).expect("valid").graph_view);
+    let off = set_graph_view(HAND_WRITTEN, false).expect("valid");
+    assert!(!Config::parse(&off).expect("valid").graph_view);
+    assert_eq!(set_graph_view(&off, true).expect("valid"), HAND_WRITTEN);
   }
 
   #[test]

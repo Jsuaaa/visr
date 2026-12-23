@@ -53,6 +53,28 @@ fn a_new_tab_goes_last_in_the_active_tabs_folder_and_opens_it() {
 }
 
 #[test]
+fn a_new_tab_in_a_chosen_folder_opens_it_even_when_another_is_active() {
+  let mut layout = layout_with(
+    &["t1"],
+    vec![folder(1, false, &["t1"]), folder(2, true, &[])],
+  );
+  layout.new_tab_in_folder("t2", id(2));
+  assert_eq!(layout.focused(), Some("t2"));
+  assert_eq!(
+    layout.slots(),
+    vec![folder(1, false, &["t1"]), folder(2, false, &["t2"])]
+  );
+}
+
+#[test]
+fn a_new_tab_in_a_chosen_folder_works_without_an_active_tab() {
+  let mut layout = layout_with(&[], vec![folder(1, true, &[])]);
+  layout.new_tab_in_folder("t1", id(1));
+  assert_eq!(layout.focused(), Some("t1"));
+  assert_eq!(layout.slots(), vec![folder(1, false, &["t1"])]);
+}
+
+#[test]
 fn a_new_tab_from_the_top_level_or_from_no_tab_stays_unlisted() {
   let mut layout = layout_with(&["t1"], vec![top("t1"), folder(1, false, &[])]);
   layout.new_tab_in_active_folder("t2");

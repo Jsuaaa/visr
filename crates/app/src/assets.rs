@@ -1,5 +1,5 @@
-//! The assets the window serves: Visr's icon, Solar controls, Symbols file icons, and the
-//! editors' logos (Simple Icons, CC0) with their own notice in `assets/icons/editors`.
+//! The assets the window serves: Visr's icon, Solar controls, Symbols file icons, the logos of
+//! agents and models, and the editors' logos (Simple Icons, CC0) with their own notice in `assets/icons/editors`.
 
 use std::borrow::Cow;
 
@@ -28,6 +28,7 @@ impl AssetSource for Assets {
   fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
     let bytes = ui::icons::solar(path)
       .or_else(|| ui::file_icons::symbol(path))
+      .or_else(|| ui::logos::logo(path))
       .or_else(|| {
         EDITORS
           .iter()
@@ -53,6 +54,7 @@ mod tests {
       "icons/solar/folder.svg",
       "icons/solar/settings.svg",
       "icons/editors/zed.svg",
+      ui::logos::Logo::Claude.path(),
       APP_ICON_PATH,
       ui::file_icons::file("main.rs").as_ref(),
     ] {

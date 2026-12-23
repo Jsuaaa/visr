@@ -60,6 +60,8 @@ pub struct Terminal {
   pub template: Option<String>,
   pub exit_code: Option<i32>,
   pub reason: Option<String>,
+  /// The terminal that started it (`t3`), set once at start; `None` for those Visr starts.
+  pub parent: Option<String>,
 }
 
 /// The program currently in the foreground of a terminal.
@@ -88,6 +90,9 @@ pub enum StatusState {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Status {
   pub state: StatusState,
+  /// The program that reports it (`pi`, `claude-code`), empty when it doesn't say.
+  #[serde(default)]
+  pub app: String,
   #[serde(default)]
   pub title: String,
   #[serde(default)]
@@ -320,4 +325,36 @@ pub struct DocSetParams {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DocSetResult {
   pub version: u64,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A terminal as `hc get --json` prints it on core 0.1.21, with the fields we declare.
+  fn terminal_json(parent: Option<&str>) -> Value {
+    let mut json = serde_json::json!({
+      "address": "t4", "name": null, "argv": ["claude"], "cwd": "/repo", "state": "live",
+      "labels": {}, "cols": 80, "rows": 24, "title": "", "status": null, "foreground": null,
+      "template": null, "exit_code": null, "reason": null
+    });
+    if let Some(parent) = parent {
+      json["parent"] = parent.into();
+    }
+    json
+  }
+
+  #[test]
+  fn a_terminal_names_the_terminal_that_started_it() {
+    let terminal: Terminal =
+      serde_json::from_value(terminal_json(Some("t1"))).expect("a terminal the core sends");
+    assert_eq!(terminal.parent.as_deref(), Some("t1"));
+  }
+
+  #[test]
+  fn a_terminal_without_a_parent_has_none() {
+    let terminal: Terminal =
+      serde_json::from_value(terminal_json(None)).expect("a terminal the core sends");
+    assert_eq!(terminal.parent, None);
+  }
 }

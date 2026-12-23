@@ -27,7 +27,7 @@ fn measure(on_bounds: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement
 /// A header's left padding. The top left one makes room, as the sidebar goes, for what is fixed
 /// at the window's corner (the traffic lights on macOS, and the sidebar toggle): its title starts
 /// a gap past the toggle.
-fn header_left(top_left: bool, hidden: f32) -> f32 {
+pub(super) fn header_left(top_left: bool, hidden: f32) -> f32 {
   let room = if top_left {
     TOGGLE_LEFT + TITLEBAR_BUTTON + TOGGLE_GAP - PANE_EDGE - HEADER_PADDING
   } else {

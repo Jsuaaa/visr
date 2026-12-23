@@ -31,6 +31,8 @@ pub(super) struct Pending {
   pub(super) wallpaper: Option<Option<Wallpaper>>,
   /// How see-through the window should be.
   pub(super) window: Option<WindowLook>,
+  /// Whether the graph view should be on.
+  pub(super) graph_view: Option<bool>,
   /// The terminal font as set in the Font section.
   pub(super) font: Option<FontConfig>,
   /// The family for the rest of the app, `Some(None)` for the system's.
@@ -58,6 +60,9 @@ impl Pending {
     }
     if let Some(look) = self.window {
       config.window = look;
+    }
+    if let Some(on) = self.graph_view {
+      config.graph_view = on;
     }
     if let Some(font) = &self.font {
       config.font = font.clone();
@@ -104,6 +109,9 @@ impl Pending {
     }
     if self.window.is_none() {
       self.window = failed.window;
+    }
+    if self.graph_view.is_none() {
+      self.graph_view = failed.graph_view;
     }
     if self.font.is_none() {
       self.font = failed.font;
@@ -174,6 +182,9 @@ pub(super) fn write(
   }
   if let Some(look) = &pending.window {
     text = config::set_window(&text, look).map_err(|error| save_failure(config_path, error))?;
+  }
+  if let Some(on) = pending.graph_view {
+    text = config::set_graph_view(&text, on).map_err(|error| save_failure(config_path, error))?;
   }
   if let Some(font) = &pending.font {
     text = config::set_font(&text, font).map_err(|error| save_failure(config_path, error))?;

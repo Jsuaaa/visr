@@ -47,6 +47,7 @@ fn action_label(action: Action) -> String {
     Action::ToggleFolder => "Open or close folder",
     Action::RemoveFromFolder => "Remove tab from folder",
     Action::ToggleSidebar => "Show or hide sidebar",
+    Action::ToggleGraph => "Show or hide graph",
     Action::Copy => "Copy",
     Action::Paste => "Paste",
     Action::ReloadTheme => "Reload theme",
@@ -75,6 +76,7 @@ fn group(action: Action) -> &'static str {
     | Action::ToggleFolder
     | Action::RemoveFromFolder => "Folders",
     Action::ToggleSidebar
+    | Action::ToggleGraph
     | Action::Copy
     | Action::Paste
     | Action::ReloadTheme

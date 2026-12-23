@@ -221,6 +221,14 @@ impl Workspace {
     cx.notify();
   }
 
+  /// Turns the graph view on or off, and saves it right away.
+  pub(super) fn set_graph_view(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    self.config.graph_view = on;
+    self.appearance_pending.graph_view = Some(on);
+    self.schedule_appearance_write(Duration::ZERO, cx);
+    self.graph_view_changed(window, cx);
+  }
+
   /// Gives actions new keys: they work at once, and are saved right away. `changes` comes from
   /// `Keymap::changes_for`, so an action that lost its key to another is saved without one.
   pub(super) fn set_keys(&mut self, changes: Vec<(Action, KeySetting)>, cx: &mut Context<Self>) {

@@ -196,6 +196,7 @@ pub(super) struct Handles {
   pub(super) dim: FocusHandle,
   pub(super) opacity: FocusHandle,
   pub(super) blur: FocusHandle,
+  pub(super) graph_view: FocusHandle,
   /// The link to Visr's releases.
   pub(super) releases: FocusHandle,
   /// The Updates section's button, whose label follows the update's state.
@@ -224,6 +225,7 @@ impl Handles {
       dim: tab_stop(cx),
       opacity: tab_stop(cx),
       blur: tab_stop(cx),
+      graph_view: tab_stop(cx),
       releases: tab_stop(cx),
       update: tab_stop(cx),
       copy: tab_stop(cx),
@@ -498,6 +500,13 @@ impl Settings {
     });
   }
 
+  /// Turns the graph view on or off, and saves it.
+  pub(super) fn set_graph_view(&mut self, on: bool, cx: &mut Context<Self>) {
+    let _ = self.workspace.update(cx, |workspace, window, cx| {
+      workspace.set_graph_view(on, window, cx)
+    });
+  }
+
   /// Picks the Custom of `appearance` and shows its colors. The first time, it starts as a copy of
   /// the default.
   pub(super) fn pick_custom(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
@@ -750,6 +759,7 @@ impl Settings {
           || config.wallpaper.is_some()
           || config.window.see_through().is_some()
           || config.window.blur
+          || !config.graph_view
       }
       Section::Font => config.font != self.default_font || config.ui_font.is_some(),
       Section::Keyboard => !key_resets(&config.keys, &self.default_keys).is_empty(),
@@ -764,7 +774,7 @@ impl Settings {
     let detail = match section {
       Section::Appearance => {
         "The themes will go back to Default and Default Light, and the wallpaper, opacity and blur \
-         will be removed. Your Custom colors are kept."
+         will be removed, and the graph view will be on. Your Custom colors are kept."
       }
       Section::Font => "The terminal and interface fonts will go back to their defaults.",
       Section::Keyboard => "Every shortcut you changed will go back to its default.",
@@ -795,6 +805,7 @@ impl Settings {
         self.pick_themes(ThemeChoice::default(), cx);
         self.edit_workspace(cx, |workspace, cx| workspace.remove_wallpaper(cx));
         self.set_window_look(config::WindowLook::default(), Duration::ZERO, cx);
+        self.set_graph_view(true, cx);
       }
       Section::Font => {
         self.set_font(self.default_font.clone(), Duration::ZERO, cx);

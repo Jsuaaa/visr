@@ -90,7 +90,10 @@ impl Workspace {
       Ok(mut config) => {
         self.appearance_saving.overlay_config(&mut config);
         self.appearance_pending.overlay_config(&mut config);
-        self.config = config;
+        let graph_view = std::mem::replace(&mut self.config, config).graph_view;
+        if self.config.graph_view != graph_view {
+          self.graph_view_changed(window, cx);
+        }
         self.config_error = None;
         self.apply_window_look(window);
         crate::menu::bind(&self.config.keys, cx);

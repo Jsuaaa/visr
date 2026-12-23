@@ -9,6 +9,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- See a folder's sessions, or a single terminal, with the subagents they start, as a graph that
+  shows what each one is doing, and open any of them from there
+- A folder's graph starts at the folder, with its agents and their subagents under it; plain shells
+  are left out
+- Start a terminal in a sidebar folder with its + button
+- Open or close the graph with Cmd+G / Ctrl+Shift+G
+- Drag the graph's background or scroll to move around it, and drag a session's card to place it
+- Graph cards show a model when it can be identified, and a status icon that turns while the
+  agent works
+- Turn the graph off in Settings → Appearance or with `graph_view = false` in `config.toml`, which
+  lists subagents in the sidebar again
+- Zoom the graph with a pinch, Cmd+scroll / Ctrl+scroll, the + and - keys or its buttons, and fit
+  it to the window with 0
+- Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
+  dragged to widen it further, or double-clicked to reset it
 - Make the window see-through with a background opacity and an optional blur, from Settings or a `[window]` table in `config.toml`; the sidebar stays more opaque than the terminals in a see-through window
 - Check for a newer herdr-core and install it from the new Updates section in Settings; your terminals keep running through the update
 - See Visr's own version in the Updates section of Settings, with a link to its releases
@@ -21,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Subagents show only in the graph, not in the sidebar; the session they work for turns to the blocked color when one of them needs you
 - Use Solar Linear icons for interface controls and Settings sections while keeping file icons and editor logos
 - **Breaking:** Visr always follows the system, with a theme you pick for dark and another for light, in Settings or as `dark` and `light` in a `[theme]` table in `config.toml`; an earlier `theme = "…"` line is used only while the system has that theme's appearance
 - Dark and light each have a Custom theme of their own
@@ -40,6 +56,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep subagents' saved splits and sidebar positions when the graph hides their rows
+- Keep the terminal visible if herdr-core fails to close it
+- Return keyboard focus to the terminal when its graph closes automatically
+- Sidebar folders animate when they close as well as when they open
 - Changing the dark or light theme keeps the other choice, and editing Custom preserves colors reloaded from disk
 - A wallpaper is one picture across all the panes of a split, instead of repeating in each
 - The screen that installs herdr-core switches between dark and light with the system, as the rest of the app does

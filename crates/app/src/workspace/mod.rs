@@ -8,22 +8,23 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use app_state::graph::Scope;
 use app_state::layout::{Axis, Branch, FolderId, Layout, Node, split_size};
 use app_state::sidebar::{
-  Direction, DropSpot, Hover, SidebarFolder, SidebarItem, SidebarKey, drop_spot, dropped, find_row,
-  folder_of, moved_folder, moved_row, moved_to_folder, moved_to_new_folder, removed_from_folder,
-  sidebar_items, with_new_folder,
+  Direction, DropSpot, Hover, SidebarFolder, SidebarItem, SidebarKey, Subagents, active_owner,
+  drop_spot, dropped, find_row, folder_of, moved_folder, moved_row, moved_to_folder,
+  moved_to_new_folder, removed_from_folder, sidebar_items, with_new_folder,
 };
 use app_state::{
-  Entry, Indicator, Terminals, blocked_label, clean_exits, display_name, entry_label, most_urgent,
-  panes_to_close, row_indicator,
+  Entry, Indicator, Terminals, blocked_label, clean_exits, display_name, entry_label,
+  has_blocked_subagent, has_subagents, most_urgent, panes_to_close, row_indicator,
 };
 use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
   AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, Entity, FocusHandle, Hsla,
   KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
-  Point, RenderImage, ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas,
-  deferred, div, point, prelude::*, px, relative, rgb,
+  Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window,
+  anchored, canvas, deferred, div, point, prelude::*, px, relative, rgb,
 };
 use hc_client::{Client, Notice};
 use hc_proto::types::{
@@ -64,7 +65,9 @@ mod config_watch;
 mod drag;
 mod files;
 mod font_view;
+mod graph;
 mod keys_view;
+mod models;
 mod panel;
 mod panes;
 mod reload;
@@ -81,10 +84,11 @@ use appearance_write::Pending;
 use changes::GitView;
 use config_watch::ConfigWatch;
 use drag::{DraggedLine, DropEdge, drag_preview, drop_marker, drop_outline};
+use graph::{GraphEffect, graph_effect};
 use panel::{OutputLook, PANEL_WIDTH, Panel, PanelSwitch, TreeState};
 use resize::{Edge, EdgeDrag};
 pub(crate) use settings::open_settings;
-use sidebar::visible_keys;
+use sidebar::sidebar_keys;
 use toolbar::{TOOLBAR_HEIGHT, ToolbarMenu};
 
 use crate::SIDEBAR_WIDTH;
@@ -272,16 +276,29 @@ pub(crate) struct Workspace {
   closing_pane: Option<ClosingPane>,
   /// A pane drawn over the rest of its tab, as if alone.
   zoom: Option<Zoom>,
+  /// A graph drawn in place of the panes, or on its way out.
+  graph: Option<graph::GraphView>,
+  /// Where the person dragged graph cards, by address, in the graph's own coordinates. Kept
+  /// until Visr quits, so a graph opened again shows them where they were left.
+  // ponytail: a card keeps its spot when the team around it changes; save to the core if
+  // people want the arrangement to survive a restart.
+  graph_moved: HashMap<String, Point<Pixels>>,
+  /// How wide the person dragged graph cards, by address, kept as long as `graph_moved`.
+  graph_widths: HashMap<String, f32>,
+  /// Each terminal's model and the identity that produced it.
+  model_looks: HashMap<String, models::ModelLook>,
+  /// Changes when a graph label gains, loses or changes its model.
+  model_revision: u64,
   /// Where each pane and the area they share were laid out, for a zoom to grow from.
   pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
   panes_area: Rc<RefCell<Option<Bounds<Pixels>>>>,
   /// The window coming in from the setup: the curtain of the window's color lifts.
   entrance: Tween,
-  /// The sidebar's lines on screen: those seen so far, and new ones growing in. A folder's rows
-  /// are on screen only while it is open. `None` until the first frame, so lines already there
-  /// at start don't grow.
+  /// The sidebar's lines seen so far and the new ones growing in. `None` until the first frame.
   known_rows: Option<HashSet<SidebarKey>>,
   row_motion: HashMap<SidebarKey, Tween>,
+  /// Each folder's expansion, kept while it closes and retargeted if it is reopened.
+  folder_motion: HashMap<FolderId, Tween>,
   /// Keeps the shortcuts working while no pane has the keyboard (no terminal is open).
   focus_handle: FocusHandle,
   config_seen: ConfigSeen,
@@ -462,12 +479,18 @@ impl Workspace {
       split_motion: None,
       closing_pane: None,
       zoom: None,
+      graph: None,
+      graph_moved: HashMap::new(),
+      graph_widths: HashMap::new(),
+      model_looks: HashMap::new(),
+      model_revision: 0,
       pane_bounds: Rc::default(),
       panes_area: Rc::default(),
       focus_handle: cx.focus_handle(),
       entrance: Tween::settled(1.0),
       known_rows: None,
       row_motion: HashMap::new(),
+      folder_motion: HashMap::new(),
       _tasks: vec![events],
     };
     workspace.remove_clean_exits();
@@ -477,6 +500,7 @@ impl Workspace {
     workspace.apply_window_look(window);
     workspace.reload_theme(window, cx);
     workspace.check_core_update(cx);
+    workspace.look_at_models(cx);
     workspace
   }
 
@@ -597,8 +621,10 @@ impl Workspace {
     cx.notify();
   }
 
-  /// After any layout change: save it, match the panes to the active tab, focus the right one.
+  /// After any layout change: refresh the open graph, save the layout, match the panes to the
+  /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.refresh_graph(window, cx);
     self.sync_panes(window, cx);
     self.save();
     self.note_focus(cx);

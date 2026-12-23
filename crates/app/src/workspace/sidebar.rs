@@ -1,8 +1,10 @@
 //! The sidebar: its rows and folders, the context menus, renaming and reordering.
 
 use gpui::FontWeight;
+use ui::button::{IconButtonStyle, icon_button_with_style};
 use ui::text_field::field_frame;
-use ui::tokens::ControlSize;
+use ui::tokens::{ControlSize, SIDEBAR_ACTION_SIZE};
+use ui::tooltip::tooltip;
 
 use super::*;
 
@@ -19,8 +21,8 @@ struct SidebarRow {
   name: String,
   /// `None` keeps the dot's room empty.
   dot: Option<Indicator>,
-  /// How many rows need a person, shown in the folder line's close slot as a second cue besides
-  /// the dot's color. Only folders set it.
+  /// How many rows need a person, shown before the dot as a second cue besides its color. Only
+  /// folders set it.
   blocked: Option<String>,
   is_active: bool,
   is_live: bool,
@@ -28,6 +30,10 @@ struct SidebarRow {
   in_folder: bool,
   /// What clicking the row does.
   on_open: Option<OnOpen>,
+  /// Drawn before a folder's graph button.
+  add_button: Option<AnyElement>,
+  /// Drawn just before a session's close button, or at the end of a folder's line.
+  graph_button: Option<AnyElement>,
 }
 
 pub(super) fn indicator_color(indicator: Indicator, colors: Colors) -> Hsla {
@@ -40,17 +46,15 @@ pub(super) fn indicator_color(indicator: Indicator, colors: Colors) -> Hsla {
   }
 }
 
-/// The sidebar's lines on screen: top-level rows, folders, and the rows of open folders.
-pub(super) fn visible_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
+/// The sidebar's lines, including the rows inside closed folders.
+pub(super) fn sidebar_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
   let mut keys = HashSet::new();
   for item in items {
     match item {
       SidebarItem::Row(entry) => keys.extend(row_key(entry)),
       SidebarItem::Folder(folder) => {
         keys.insert(SidebarKey::Folder(folder.id));
-        if !folder.collapsed {
-          keys.extend(folder.rows.iter().filter_map(row_key));
-        }
+        keys.extend(folder.rows.iter().filter_map(row_key));
       }
     }
   }
@@ -58,27 +62,52 @@ pub(super) fn visible_keys(items: &[SidebarItem]) -> HashSet<SidebarKey> {
 }
 
 impl Workspace {
-  /// The active tab's row: its first terminal.
+  /// Where subagents show: in the sidebar when there is no graph to find them in.
+  pub(super) fn subagents(&self) -> Subagents {
+    if self.config.graph_view {
+      Subagents::InGraph
+    } else {
+      Subagents::Listed
+    }
+  }
+
+  /// The sidebar's lines, in order.
+  pub(super) fn sidebar_items(&self) -> Vec<SidebarItem> {
+    sidebar_items(
+      &self.layout,
+      &self.terminals,
+      self.subagents(),
+      graph::runs_agent,
+    )
+  }
+
+  /// The active tab's row: its first terminal, or the session its subagent works for when the
+  /// subagent has no row.
   pub(super) fn active_row(&self) -> Option<String> {
+    if self.subagents() == Subagents::InGraph
+      && let Some(owner) = active_owner(&self.layout, &self.terminals, graph::runs_agent)
+    {
+      return Some(owner.to_string());
+    }
     let tab = self.layout.active()?;
     tab.root.leaves().first().map(|first| first.to_string())
   }
 
   /// The row a terminal is in, at the top level or in a folder.
   pub(super) fn find_row(&self, row: &str) -> Option<Entry> {
-    find_row(&sidebar_items(&self.layout, &self.terminals), row).cloned()
+    find_row(&self.sidebar_items(), row).cloned()
   }
 
   /// The folder the active tab is in, if any.
   pub(super) fn active_folder(&self) -> Option<FolderId> {
     let row = self.active_row()?;
-    folder_of(&sidebar_items(&self.layout, &self.terminals), &row)
+    folder_of(&self.sidebar_items(), &row)
   }
 
   /// Moves a row one step, into and out of folders as it meets their edges; nothing when it
   /// can't move.
   pub(super) fn move_row(&mut self, row: &str, direction: Direction) {
-    self.edit_sidebar(|items| moved_row(items, row, direction));
+    self.edit_sidebar_row(row, |items| moved_row(items, row, direction));
   }
 
   /// Moves a row into a new folder and starts naming the folder. The folder takes the row's
@@ -90,7 +119,9 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) {
     let id = self.layout.next_folder_id();
-    if self.edit_sidebar(|items| moved_to_new_folder(items, row, id, NEW_FOLDER_NAME)) {
+    if self.edit_sidebar_row(row, |items| {
+      moved_to_new_folder(items, row, id, NEW_FOLDER_NAME)
+    }) {
       self.start_rename(SidebarKey::Folder(id), window, cx);
     }
   }
@@ -109,7 +140,7 @@ impl Workspace {
 
   /// Moves a row out of its folder, to right below it.
   pub(super) fn remove_from_folder(&mut self, row: &str) {
-    self.edit_sidebar(|items| removed_from_folder(items, row));
+    self.edit_sidebar_row(row, |items| removed_from_folder(items, row));
   }
 
   /// Swaps a folder with the line next to it at the top level.
@@ -123,12 +154,31 @@ impl Workspace {
     &mut self,
     edit: impl FnOnce(&[SidebarItem]) -> Option<Vec<SidebarItem>>,
   ) -> bool {
-    let items = sidebar_items(&self.layout, &self.terminals);
-    let Some(items) = edit(&items) else {
-      return false;
-    };
-    self.layout.arrange(&items);
-    true
+    let subagents = self.subagents();
+    app_state::sidebar::edit_sidebar(
+      &mut self.layout,
+      &self.terminals,
+      subagents,
+      graph::runs_agent,
+      edit,
+    )
+  }
+
+  /// Keyboard edits of the active hidden tab use its own saved row, not its visible owner's.
+  fn edit_sidebar_row(
+    &mut self,
+    row: &str,
+    edit: impl FnOnce(&[SidebarItem]) -> Option<Vec<SidebarItem>>,
+  ) -> bool {
+    let subagents = self.subagents();
+    app_state::sidebar::edit_sidebar_row(
+      &mut self.layout,
+      &self.terminals,
+      subagents,
+      graph::runs_agent,
+      row,
+      edit,
+    )
   }
 
   /// Ends every terminal in the row: a tab's panes, or the one loose terminal.
@@ -216,7 +266,8 @@ impl Workspace {
   }
 
   /// Draws the parts every sidebar line shares, with its menu and its name to edit. Only a row
-  /// has a close button; a folder's line keeps its room, so the dots line up.
+  /// has a close button; a folder's line has its graph button there, or keeps the room, so the
+  /// dots line up.
   fn sidebar_row(&self, content: SidebarRow, cx: &mut Context<Self>) -> AnyElement {
     let colors = self.colors(cx);
     let SidebarRow {
@@ -229,6 +280,8 @@ impl Workspace {
       is_live,
       in_folder,
       on_open,
+      mut add_button,
+      mut graph_button,
     } = content;
     let (id, row) = match &key {
       SidebarKey::Row(row) => (format!("row-{row}"), Some(row.clone())),
@@ -281,14 +334,14 @@ impl Workspace {
         .into_any_element(),
     };
     let close_slot = div()
-      .h(px(20.0))
-      .min_w(px(20.0))
+      .h(px(SIDEBAR_ACTION_SIZE))
+      .min_w(px(SIDEBAR_ACTION_SIZE))
       .flex()
       .items_center()
       .justify_center()
       .rounded(px(RADIUS_SM))
       .text_color(dim);
-    let close = match row {
+    let end = match row {
       Some(closing) => close_slot
         .id(SharedString::from(format!("close-{closing}")))
         .hover(|button| button.bg(colors.surface_hover_strong))
@@ -305,13 +358,21 @@ impl Workspace {
           workspace.close_row(&closing, cx);
         }))
         .into_any_element(),
-      None => close_slot
+      None => graph_button
+        .take()
+        .or_else(|| add_button.take())
+        .unwrap_or_else(|| close_slot.into_any_element()),
+    };
+    let blocked = matches!(key, SidebarKey::Folder(_)).then(|| {
+      div()
+        .w(px(SIDEBAR_ACTION_SIZE))
+        .flex_none()
+        .text_right()
         .text_size(px(TEXT_XS))
         .font_weight(FontWeight::BOLD)
         .text_color(colors.status_blocked)
         .children(blocked)
-        .into_any_element(),
-    };
+    });
     list_row(SharedString::from(id), RowSize::Regular, is_active, colors)
       .mx_2()
       .group("row")
@@ -335,17 +396,38 @@ impl Workspace {
       .when(in_folder, |line| line.child(indent()))
       .child(icon)
       .child(label)
+      .children(blocked)
       .child(dot(
         indicator.map(|indicator| indicator_color(indicator, colors)),
       ))
-      .child(close)
+      .children(add_button)
+      .children(graph_button)
+      .child(end)
       .children(marker)
       .into_any_element()
   }
 
-  /// The dot a row shows; see `row_indicator`.
+  /// The dot a row shows; see `row_indicator`. A subagent that needs a person shows on its
+  /// session's row while it has none of its own.
   fn row_dot(&self, entry: &Entry) -> Indicator {
+    if self.subagents() == Subagents::InGraph && has_blocked_subagent(entry, &self.terminals) {
+      return Indicator::NeedsYou;
+    }
     row_indicator(entry, &self.terminals)
+  }
+
+  /// Whether the row is the active tab's, or the session's whose subagent is open.
+  fn is_active_row(&self, entry: &Entry) -> bool {
+    self
+      .active_row()
+      .is_some_and(|row| entry.terminals().contains(&row.as_str()))
+  }
+
+  /// The graph button of a row whose session has subagents.
+  fn row_graph_button(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+    let first = entry.terminals().first()?.to_string();
+    let shown = self.config.graph_view && has_subagents(entry, &self.terminals);
+    shown.then(|| self.graph_button(Scope::Row(first), cx))
   }
 
   pub(super) fn render_tab_row(
@@ -377,13 +459,16 @@ impl Workspace {
       name: entry_label(&self.layout, &self.terminals, entry),
       dot: Some(self.row_dot(entry)),
       blocked: None,
-      is_active: index == self.layout.active_tab,
+      is_active: self.is_active_row(entry),
       is_live: true,
       in_folder,
       on_open: Some(Box::new(move |workspace, window, cx| {
+        workspace.close_graph();
         workspace.layout.select_tab(index);
         workspace.changed(window, cx);
       })),
+      add_button: None,
+      graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
   }
@@ -404,15 +489,18 @@ impl Workspace {
       name: entry_label(&self.layout, &self.terminals, entry),
       dot: Some(self.row_dot(entry)),
       blocked: None,
-      is_active: false,
+      is_active: self.is_active_row(entry),
       is_live,
       in_folder,
       on_open: is_live.then(|| -> OnOpen {
         Box::new(move |workspace, window, cx| {
+          workspace.close_graph();
           workspace.layout.show(&address);
           workspace.changed(window, cx);
         })
       }),
+      add_button: None,
+      graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
   }
@@ -432,10 +520,7 @@ impl Workspace {
     } else {
       (None, None)
     };
-    let holds_active_tab = folder
-      .rows
-      .iter()
-      .any(|entry| matches!(entry, Entry::Tab { index, .. } if *index == self.layout.active_tab));
+    let holds_active_tab = folder.rows.iter().any(|entry| self.is_active_row(entry));
     let id = folder.id;
     let content = SidebarRow {
       key: SidebarKey::Folder(id),
@@ -450,6 +535,26 @@ impl Workspace {
         workspace.layout.toggle_folder(id);
         workspace.changed(window, cx);
       })),
+      add_button: Some(
+        icon_button_with_style(
+          SharedString::from(format!("new-shell-{id}")),
+          IconButtonStyle::Sidebar { selected: false },
+          colors,
+        )
+        .opacity(0.0)
+        .group_hover("row", |button| button.opacity(1.0))
+        .tooltip(tooltip("New terminal in folder", None))
+        .child(small_icon(ICON_ADD, colors.text_muted, IconSize::Small))
+        .on_click(cx.listener(move |workspace, _, window, cx| {
+          cx.stop_propagation();
+          workspace.new_tab_in_folder(id, window, cx);
+        }))
+        .into_any_element(),
+      ),
+      graph_button: self
+        .config
+        .graph_view
+        .then(|| self.graph_button(Scope::Folder(id), cx)),
     };
     self.sidebar_row(content, cx)
   }
@@ -516,6 +621,7 @@ impl Workspace {
           .child(format!("+ {name}"))
           .on_click(cx.listener(move |workspace, _, window, cx| {
             if workspace.open_tab(vec![name.clone()], None, cx) {
+              workspace.close_graph();
               workspace.changed(window, cx);
             }
           }))
@@ -526,21 +632,54 @@ impl Workspace {
     let mut lines = Vec::new();
     for item in items {
       match item {
-        SidebarItem::Row(entry) => lines.extend(self.render_entry(entry, false, now, cx)),
+        SidebarItem::Row(entry) => {
+          if let Some((line, _)) = self.render_entry(entry, false, now, cx) {
+            lines.push(line);
+          }
+        }
         SidebarItem::Folder(folder) => {
           let key = SidebarKey::Folder(folder.id);
           let line = self.render_folder_row(folder, cx);
-          lines.push(self.grow_in(&key, line, now));
-          if folder.collapsed {
+          let (line, _) = self.grow_in(&key, line, now);
+          let motion = self.folder_motion.get(&folder.id);
+          let expanded = motion.map_or(f32::from(!folder.collapsed), |tween| tween.value(now));
+          if expanded <= 0.0 {
+            lines.push(line);
             continue;
           }
-          // Grows in with its folder, so a folder just made comes in as one.
-          if folder.rows.is_empty() {
-            lines.push(self.grow_in(&key, self.no_sessions(folder.id, cx), now));
-          }
-          for entry in &folder.rows {
-            lines.extend(self.render_entry(entry, true, now, cx));
-          }
+          let moving = motion.is_some_and(|tween| !tween.done(now));
+          let children: Vec<_> = if folder.rows.is_empty() {
+            vec![self.grow_in(&key, self.no_sessions(folder.id, cx), now)]
+          } else {
+            folder
+              .rows
+              .iter()
+              .filter_map(|entry| self.render_entry(entry, true, now, cx))
+              .collect()
+          };
+          let contents = div()
+            .flex()
+            .flex_col()
+            .gap(px(LINE_GAP))
+            .overflow_hidden()
+            .when(moving, |contents| {
+              // Clip the current child heights so the end of the folder tween does not jump
+              // when a child is still growing.
+              let height = children.iter().map(|(_, height)| height).sum::<f32>()
+                + LINE_GAP * children.len().saturating_sub(1) as f32;
+              contents.h(px(height * expanded))
+            })
+            .children(children.into_iter().map(|(line, _)| line));
+          lines.push(
+            div()
+              .flex_none()
+              .flex()
+              .flex_col()
+              .gap(px(LINE_GAP * expanded))
+              .child(line)
+              .child(contents)
+              .into_any_element(),
+          );
         }
       }
     }
@@ -622,15 +761,15 @@ impl Workspace {
       )
   }
 
-  /// A tab's or a loose terminal's row, growing in while new; `None` for a loose terminal the
-  /// core no longer has.
+  /// A tab's or a loose terminal's row and its animated height; `None` for a loose terminal
+  /// the core no longer has.
   fn render_entry(
     &self,
     entry: &Entry,
     in_folder: bool,
     now: Instant,
     cx: &mut Context<Self>,
-  ) -> Option<AnyElement> {
+  ) -> Option<(AnyElement, f32)> {
     let row = match entry {
       Entry::Tab { index, .. } => self.render_tab_row(entry, *index, in_folder, cx),
       Entry::Loose(address) => {
@@ -642,18 +781,20 @@ impl Workspace {
   }
 
   /// A line new on the sidebar grows to its height and fades in.
-  fn grow_in(&self, key: &SidebarKey, line: AnyElement, now: Instant) -> AnyElement {
+  fn grow_in(&self, key: &SidebarKey, line: AnyElement, now: Instant) -> (AnyElement, f32) {
     let grown = self
       .row_motion
       .get(key)
       .map_or(1.0, |tween| tween.value(now));
-    div()
+    let height = ROW_HEIGHT * grown;
+    let line = div()
       .flex_none()
-      .h(px(ROW_HEIGHT * grown))
+      .h(px(height))
       .opacity(grown)
       .overflow_hidden()
       .child(line)
-      .into_any_element()
+      .into_any_element();
+    (line, height)
   }
 
   /// What an open folder with no rows shows under its name. It isn't a row, so it has no hover

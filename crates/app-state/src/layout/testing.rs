@@ -43,6 +43,7 @@ pub(crate) fn core(addresses: &[&str]) -> crate::Terminals {
       template: None,
       exit_code: None,
       reason: None,
+      parent: None,
     })
     .collect();
   crate::Terminals::from_snapshot(SubscribeResult {

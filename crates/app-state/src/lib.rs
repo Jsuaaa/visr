@@ -1,5 +1,6 @@
 //! What the app knows about the core's terminals, kept current from `events.subscribe`.
 
+pub mod graph;
 pub mod layout;
 pub mod sidebar;
 
@@ -56,6 +57,26 @@ impl Terminals {
       .terminals
       .iter()
       .find(|terminal| terminal.address == address)
+  }
+
+  /// The session that `address` works for: the one at the top of the terminals that started each
+  /// other. `None` when nothing live started it, so it is a session of its own.
+  pub fn owner(&self, address: &str) -> Option<&str> {
+    let mut current = self.get(address)?;
+    let mut owner = None;
+    // Bounded, as terminals that name each other as parent have no top.
+    for _ in 0..self.terminals.len() {
+      let parent = current
+        .parent
+        .as_deref()
+        .and_then(|parent| self.get(parent));
+      let Some(parent) = parent.filter(|parent| parent.state == TerminalState::Live) else {
+        return owner;
+      };
+      owner = Some(parent.address.as_str());
+      current = parent;
+    }
+    None
   }
 
   /// Applies one event; events at or before the last applied sequence are ignored.
@@ -224,6 +245,29 @@ pub fn blocked_label(indicators: impl IntoIterator<Item = Indicator>) -> Option<
   }
 }
 
+/// Whether a subagent of one of the row's terminals needs a person. The row says so for it while
+/// the sidebar doesn't list subagents.
+pub fn has_blocked_subagent(entry: &Entry, terminals: &Terminals) -> bool {
+  let members = entry.terminals();
+  terminals
+    .list()
+    .iter()
+    .filter(|terminal| indicator(terminal) == Indicator::NeedsYou)
+    .filter_map(|terminal| terminals.owner(&terminal.address))
+    .any(|owner| members.contains(&owner))
+}
+
+/// Whether one of the row's terminals started another one.
+pub fn has_subagents(entry: &Entry, terminals: &Terminals) -> bool {
+  let members = entry.terminals();
+  terminals.list().iter().any(|terminal| {
+    !terminals.is_leaving(terminal)
+      && terminals
+        .owner(&terminal.address)
+        .is_some_and(|owner| members.contains(&owner))
+  })
+}
+
 /// The dot a sidebar row shows: a loose terminal's own, or the most urgent of a tab's panes.
 /// A tab's finished panes don't count: they fold away and close right after, so their color
 /// would only flash on the tab.
@@ -315,6 +359,7 @@ mod tests {
     );
     terminals.terminals[0].status = Some(Status {
       state: StatusState::Working,
+      app: String::new(),
       title: String::new(),
       msg: String::new(),
       progress: None,

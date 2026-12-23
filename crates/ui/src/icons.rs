@@ -25,17 +25,23 @@ macro_rules! solar_icons {
 solar_icons! {
   ICON_ADD => "add",
   ICON_APPEARANCE => "palette",
+  ICON_BLOCKED => "danger-circle",
   ICON_CHEVRON_DOWN => "alt-arrow-down",
   ICON_CHEVRON_RIGHT => "alt-arrow-right",
   ICON_CHECK => "check",
   ICON_CLOSE => "close",
   ICON_CODE => "code",
+  ICON_DONE => "check-circle",
   ICON_ELLIPSIS => "menu-dots",
+  ICON_ENDED => "stop-circle",
   ICON_EXPAND => "full-screen",
   ICON_FOLDER => "folder",
   ICON_FOLDER_OPENED => "folder-open",
   ICON_FONT => "text-format",
+  ICON_GRAPH => "workflow",
+  ICON_IDLE => "pause-circle",
   ICON_KEYBOARD => "keyboard",
+  ICON_REMOVE => "minus",
   ICON_RESTORE => "quit-full-screen",
   ICON_SELECT => "chevrons-up-down",
   ICON_SETTINGS => "settings",
@@ -45,6 +51,7 @@ solar_icons! {
   ICON_SPLIT_VERTICAL => "rows-2",
   ICON_TERMINAL => "programming",
   ICON_UPDATES => "refresh",
+  ICON_WORKING => "loader",
 }
 
 /// Loads a Solar icon by the path GPUI uses to cache it.

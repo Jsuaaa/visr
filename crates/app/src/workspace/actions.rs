@@ -11,6 +11,28 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) {
     if self.open_tab(Vec::new(), cwd, cx) {
+      // The toolbar's new tab comes this way: it would open hidden behind the graph.
+      self.close_graph();
+      self.changed(window, cx);
+    }
+  }
+
+  /// Starts a shell in a new tab in the selected sidebar folder.
+  pub(super) fn new_tab_in_folder(
+    &mut self,
+    folder: FolderId,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.layout.folder(folder).is_none() {
+      return;
+    }
+    let size = self
+      .new_pane_cells(None, cx)
+      .or_else(|| self.focused_size(cx));
+    if let Some(address) = self.start(Vec::new(), size, None) {
+      self.layout.new_tab_in_folder(&address, folder);
+      self.close_graph();
       self.changed(window, cx);
     }
   }
@@ -81,6 +103,19 @@ impl Workspace {
   }
 
   pub(super) fn run_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    // The panes are hidden behind the graph: nothing may act on one the person can't see.
+    if self.graph_open() {
+      match graph_effect(action) {
+        GraphEffect::CloseGraphOnly => {
+          self.close_graph();
+          self.changed(window, cx);
+          return;
+        }
+        GraphEffect::CloseGraphFirst => self.close_graph(),
+        GraphEffect::Ignored => return,
+        GraphEffect::Unaffected => {}
+      }
+    }
     match action {
       Action::Copy => {
         if let Some(view) = self.focused_view() {
@@ -138,8 +173,9 @@ impl Workspace {
       }
       // Closing ends the terminal too: a pane closed away would only come back in the sidebar.
       Action::ClosePane => {
-        if let Some(focused) = self.layout.focused().map(str::to_string) {
-          self.close_address(&focused);
+        if let Some(focused) = self.layout.focused().map(str::to_string)
+          && self.close_address(&focused)
+        {
           self.close_pane(&focused, window, cx);
         }
       }
@@ -149,22 +185,40 @@ impl Workspace {
           .active()
           .map(|tab| tab.root.leaves().into_iter().map(str::to_string).collect())
           .unwrap_or_default();
-        for address in &shown {
-          self.close_address(address);
+        let closed: Vec<_> = shown
+          .iter()
+          .filter(|address| self.close_address(address))
+          .collect();
+        if closed.len() == shown.len() {
+          self.layout.close_tab();
+        } else {
+          for address in closed {
+            self.layout.stop_showing(address);
+          }
         }
-        self.layout.close_tab();
       }
       Action::FocusNext => self.layout.focus_next(),
       Action::FocusPrev => self.layout.focus_prev(),
-      Action::SelectTab(index) => self.layout.select_tab(index),
+      Action::SelectTab(number) => {
+        if let Some(index) = app_state::sidebar::visible_tab_index(
+          &self.layout,
+          &self.terminals,
+          self.subagents(),
+          graph::runs_agent,
+          number,
+        ) {
+          self.layout.select_tab(index);
+        }
+      }
       Action::ToggleSidebar => self.toggle_sidebar(),
+      Action::ToggleGraph => self.toggle_graph(window, cx),
       Action::ZoomPane => {
         if let Some(focused) = self.layout.focused().map(str::to_string) {
           self.toggle_zoom(&focused, window, cx);
         }
       }
       Action::MoveTabUp | Action::MoveTabDown => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           let direction = if action == Action::MoveTabUp {
             Direction::Up
           } else {
@@ -174,7 +228,7 @@ impl Workspace {
         }
       }
       Action::MoveToNewFolder => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           // The new folder's name is edited in the sidebar, so it has to be in sight.
           if !self.sidebar_open {
             self.toggle_sidebar();
@@ -194,7 +248,7 @@ impl Workspace {
         }
       }
       Action::RemoveFromFolder => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           self.remove_from_folder(&row);
         }
       }
@@ -230,9 +284,25 @@ impl Workspace {
     if self.renaming.is_some() {
       return;
     }
-    if let Some(action) = self.config.keys.action(&input::key_press(&event.keystroke)) {
+    let action = self
+      .config
+      .keys
+      .action(&input::key_press(&event.keystroke))
+      // With the graph view off its keys are the terminal's.
+      .filter(|action| *action != Action::ToggleGraph || self.config.graph_view);
+    if let Some(action) = action {
       cx.stop_propagation();
       self.run_action(action, window, cx);
+      return;
+    }
+    let keystroke = &event.keystroke;
+    // Shift is let through, as it types + on many keyboards.
+    let modifiers = gpui::Modifiers {
+      shift: false,
+      ..keystroke.modifiers
+    };
+    if self.graph_open() && !modifiers.modified() && self.graph_key(&keystroke.key, window, cx) {
+      cx.stop_propagation();
     }
   }
 
