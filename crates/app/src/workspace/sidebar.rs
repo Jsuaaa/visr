@@ -73,14 +73,19 @@ impl Workspace {
 
   /// The sidebar's lines, in order.
   pub(super) fn sidebar_items(&self) -> Vec<SidebarItem> {
-    sidebar_items(&self.layout, &self.terminals, self.subagents())
+    sidebar_items(
+      &self.layout,
+      &self.terminals,
+      self.subagents(),
+      graph::runs_agent,
+    )
   }
 
   /// The active tab's row: its first terminal, or the session its subagent works for when the
   /// subagent has no row.
   pub(super) fn active_row(&self) -> Option<String> {
     if self.subagents() == Subagents::InGraph
-      && let Some(owner) = active_owner(&self.layout, &self.terminals)
+      && let Some(owner) = active_owner(&self.layout, &self.terminals, graph::runs_agent)
     {
       return Some(owner.to_string());
     }

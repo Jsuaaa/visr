@@ -624,7 +624,7 @@ impl Workspace {
   /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     if self.subagents() == Subagents::InGraph {
-      close_left_subagents(&mut self.layout, &self.terminals);
+      close_left_subagents(&mut self.layout, &self.terminals, graph::runs_agent);
     }
     self.refresh_graph(window, cx);
     self.sync_panes(window, cx);

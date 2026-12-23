@@ -16,6 +16,14 @@ pub struct Line {
   pub to: String,
 }
 
+/// The node a folder's sessions hang from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderNode {
+  pub id: FolderId,
+  /// What the graph calls the node, where a session's has its address.
+  pub key: String,
+}
+
 /// Whose sessions a graph shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
@@ -24,18 +32,19 @@ pub enum Scope {
   Row(String),
 }
 
-/// Sessions laid out: rows of sessions with lines, top down, then the rest.
+/// Agents laid out in rows, top down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Graph {
-  /// Sessions with at least one line. A session sits one row below the one that started it.
+  /// The folder's own node, alone in the first row. `None` for a single row's graph and for a
+  /// folder with no agents.
+  pub folder: Option<FolderNode>,
+  /// A session sits one row below the one that started it, or below the folder.
   pub rows: Vec<Vec<String>>,
-  /// Sessions with no line, drawn last, after a gap.
-  pub unconnected: Vec<String>,
   pub lines: Vec<Line>,
 }
 
-/// Where a node sits: its row from the top (the unconnected row is `rows.len()`), and its
-/// offset from the middle of that row, in node widths.
+/// Where a node sits: its row from the top, and its offset from the middle of that row, in node
+/// widths.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
   pub row: usize,
@@ -51,9 +60,15 @@ pub enum Toward {
   Right,
 }
 
-/// The sessions in `scope` and the subagents they started, laid out as a graph. `None` when the
-/// folder or the row isn't in `items`.
-pub fn graph(items: &[SidebarItem], scope: &Scope, terminals: &Terminals) -> Option<Graph> {
+/// The live agents in `scope`, by `is_agent`, and their live subagents, laid out as a graph.
+/// A shell is left out, but agents it started are still shown. `None` when the folder or the row
+/// isn't in `items`.
+pub fn graph(
+  items: &[SidebarItem],
+  scope: &Scope,
+  terminals: &Terminals,
+  is_agent: impl Fn(&Terminal) -> bool,
+) -> Option<Graph> {
   let rows = match scope {
     Scope::Folder(id) => items.iter().find_map(|item| match item {
       SidebarItem::Folder(held) if held.id == *id => Some(held.rows.as_slice()),
@@ -68,57 +83,64 @@ pub fn graph(items: &[SidebarItem], scope: &Scope, terminals: &Terminals) -> Opt
     walk(member, terminals, &mut seen, &mut order);
   }
 
-  let parent_of = |address: &str| line_parent(address, &seen, terminals);
-  let lines: Vec<Line> = order
+  let is_live_agent = |address: &str| {
+    terminals
+      .get(address)
+      .is_some_and(|terminal| terminal.state == TerminalState::Live && is_agent(terminal))
+  };
+  order.retain(|address| is_live_agent(address));
+  let shown: HashSet<&str> = order.iter().copied().collect();
+
+  let folder = match scope {
+    Scope::Folder(id) if !order.is_empty() => Some(FolderNode {
+      id: *id,
+      key: format!("folder-{id}"),
+    }),
+    _ => None,
+  };
+  let folder_key = folder.as_ref().map(|folder| folder.key.as_str());
+  let parent_of = |address: &str| line_parent(address, &shown, terminals);
+  let lines = order
     .iter()
     .filter_map(|&to| {
-      let from = parent_of(to)?;
       Some(Line {
-        from: from.to_string(),
+        from: parent_of(to).or(folder_key)?.to_string(),
         to: to.to_string(),
       })
     })
     .collect();
-  let linked: HashSet<&str> = lines
-    .iter()
-    .flat_map(|line| [line.from.as_str(), line.to.as_str()])
-    .collect();
 
-  let mut rows: Vec<Vec<String>> = Vec::new();
-  let mut unconnected = Vec::new();
+  let mut rows: Vec<Vec<String>> = folder_key.iter().map(|key| vec![key.to_string()]).collect();
+  let first_row = rows.len();
   for &address in &order {
-    if !linked.contains(address) {
-      unconnected.push(address.to_string());
-      continue;
+    let row = first_row + depth_of(address, order.len(), parent_of);
+    if rows.len() <= row {
+      rows.resize_with(row + 1, Vec::new);
     }
-    let depth = depth_of(address, order.len(), parent_of);
-    if rows.len() <= depth {
-      rows.resize_with(depth + 1, Vec::new);
-    }
-    rows[depth].push(address.to_string());
+    rows[row].push(address.to_string());
   }
   Some(Graph {
+    folder,
     rows,
-    unconnected,
     lines,
   })
 }
 
 impl Graph {
-  /// Every node in reading order: rows top down and left to right, then the unconnected row.
+  /// Every node in reading order: rows top down and left to right.
   pub fn nodes(&self) -> impl Iterator<Item = &str> + '_ {
-    self
-      .rows
-      .iter()
-      .flatten()
-      .chain(&self.unconnected)
-      .map(String::as_str)
+    self.rows.iter().flatten().map(String::as_str)
+  }
+
+  /// The folder whose node is `node`; `None` for a session's.
+  pub fn folder_at(&self, node: &str) -> Option<FolderId> {
+    let folder = self.folder.as_ref()?;
+    (folder.key == node).then_some(folder.id)
   }
 
   /// Where `address` sits, if it is a node.
   pub fn spot(&self, address: &str) -> Option<Spot> {
-    (0..=self.rows.len()).find_map(|row| {
-      let nodes = self.row(row);
+    self.rows.iter().enumerate().find_map(|(row, nodes)| {
       let column = nodes.iter().position(|node| node == address)?;
       Some(Spot {
         row,
@@ -127,44 +149,36 @@ impl Graph {
     })
   }
 
-  /// Whether `row` is the unconnected row, so it is drawn after its gap.
-  pub fn is_unconnected_row(&self, row: usize) -> bool {
-    row == self.rows.len()
-  }
-
   /// The node one step `toward` a direction from `from`. Up and down go to the nearest row with
   /// nodes, and take the node closest to `from`, the left one on a tie. Left and right take the
   /// neighbor in the same row.
   pub fn step(&self, from: &str, toward: Toward) -> Option<&str> {
     let spot = self.spot(from)?;
-    let nodes = self.row(spot.row);
+    let nodes = &self.rows[spot.row];
     let column = nodes.iter().position(|node| node == from)?;
     let target = match toward {
       Toward::Left => return nodes.get(column.checked_sub(1)?).map(String::as_str),
       Toward::Right => return nodes.get(column + 1).map(String::as_str),
-      Toward::Up => (0..spot.row).rev().find(|&row| !self.row(row).is_empty())?,
-      Toward::Down => (spot.row + 1..=self.rows.len()).find(|&row| !self.row(row).is_empty())?,
+      Toward::Up => (0..spot.row)
+        .rev()
+        .find(|&row| !self.rows[row].is_empty())?,
+      Toward::Down => (spot.row + 1..self.rows.len()).find(|&row| !self.rows[row].is_empty())?,
     };
-    let nodes = self.row(target);
+    let nodes = &self.rows[target];
     let distance = |column: usize| (offset(column, nodes.len()) - spot.offset).abs();
     (0..nodes.len())
       .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
       .map(|column| nodes[column].as_str())
   }
 
-  /// The node to select: the first of `wanted` that is a node, else the first node. Callers
+  /// The node to select: the first of `wanted` that is a node, else the first session. Callers
   /// pass the current selection, then the active session.
   pub fn pick<'a>(&self, wanted: impl IntoIterator<Item = &'a str>) -> Option<String> {
     wanted
       .into_iter()
       .find(|address| self.nodes().any(|node| node == *address))
-      .or_else(|| self.nodes().next())
+      .or_else(|| self.nodes().find(|node| self.folder_at(node).is_none()))
       .map(str::to_string)
-  }
-
-  /// The nodes of `row`; the row after the last is the unconnected one.
-  fn row(&self, row: usize) -> &[String] {
-    self.rows.get(row).unwrap_or(&self.unconnected)
   }
 }
 

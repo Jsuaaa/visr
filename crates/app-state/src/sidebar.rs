@@ -42,12 +42,13 @@ pub enum Subagents {
 
 /// The sidebar as shown: every tab, then every loose terminal that isn't leaving, each placed by
 /// its best ranked terminal in the layout's order. Terminals the order doesn't list go last, in the
-/// core's order, at the top level. A row that holds only subagents is left out when they are
-/// `InGraph`.
+/// core's order, at the top level. A row that holds only running subagents is left out when they
+/// are `InGraph`; `is_agent` identifies the terminals the graph can show.
 pub fn sidebar_items(
   layout: &Layout,
   terminals: &Terminals,
   subagents: Subagents,
+  is_agent: impl Fn(&hc_proto::types::Terminal) -> bool,
 ) -> Vec<SidebarItem> {
   let tabs = layout
     .tabs
@@ -90,7 +91,7 @@ pub fn sidebar_items(
   let mut rows: Vec<(usize, Option<FolderId>, Entry)> = tabs
     .chain(loose)
     .filter(|entry| {
-      subagents == Subagents::Listed || !only_subagents(&entry.terminals(), terminals)
+      subagents == Subagents::Listed || !only_subagents(&entry.terminals(), terminals, &is_agent)
     })
     .filter_map(|entry| {
       let (rank, folder) = entry
@@ -132,32 +133,44 @@ pub fn sidebar_items(
   items.into_iter().map(|(_, item)| item).collect()
 }
 
-fn only_subagents(addresses: &[&str], terminals: &Terminals) -> bool {
-  addresses
-    .iter()
-    .all(|address| terminals.owner(address).is_some())
+fn only_subagents(
+  addresses: &[&str],
+  terminals: &Terminals,
+  is_agent: &impl Fn(&hc_proto::types::Terminal) -> bool,
+) -> bool {
+  addresses.iter().all(|address| {
+    terminals.owner(address).is_some() && terminals.get(address).is_some_and(is_agent)
+  })
 }
 
-/// The session the active tab's subagent works for, when the tab shows nothing but subagents and
-/// so has no row of its own.
-pub fn active_owner<'a>(layout: &Layout, terminals: &'a Terminals) -> Option<&'a str> {
+/// The session the active tab's subagent works for, when the tab shows nothing but agents accepted
+/// by `is_agent` and so has no row of its own.
+pub fn active_owner<'a>(
+  layout: &Layout,
+  terminals: &'a Terminals,
+  is_agent: impl Fn(&hc_proto::types::Terminal) -> bool,
+) -> Option<&'a str> {
   let shown = layout.active()?.root.leaves();
-  if !only_subagents(&shown, terminals) {
+  if !only_subagents(&shown, terminals, &is_agent) {
     return None;
   }
   terminals.owner(shown.first()?)
 }
 
-/// Closes the tabs that show nothing but subagents, except the active one: they have no row to come
-/// back to, and the graph opens them again.
-pub fn close_left_subagents(layout: &mut Layout, terminals: &Terminals) {
+/// Closes the tabs that show nothing but subagents accepted by `is_agent`, except the active one:
+/// they have no row to come back to, and the graph opens them again.
+pub fn close_left_subagents(
+  layout: &mut Layout,
+  terminals: &Terminals,
+  is_agent: impl Fn(&hc_proto::types::Terminal) -> bool,
+) {
   let left: Vec<String> = layout
     .tabs
     .iter()
     .enumerate()
     .filter(|(index, _)| *index != layout.active_tab)
     .map(|(_, tab)| tab.root.leaves())
-    .filter(|shown| only_subagents(shown, terminals))
+    .filter(|shown| only_subagents(shown, terminals, &is_agent))
     .flatten()
     .map(str::to_string)
     .collect();
@@ -374,6 +387,14 @@ mod tests {
   use super::*;
   use crate::layout::testing::{core, folder, id, layout_with, top};
   use crate::layout::{Axis, Node};
+
+  fn sidebar_items(
+    layout: &Layout,
+    terminals: &Terminals,
+    subagents: Subagents,
+  ) -> Vec<SidebarItem> {
+    super::sidebar_items(layout, terminals, subagents, |_| true)
+  }
 
   fn loose(address: &str) -> Entry {
     Entry::Loose(address.into())
@@ -683,7 +704,7 @@ mod subagent_tests {
   }
 
   fn rows(layout: &Layout, terminals: &Terminals, subagents: Subagents) -> Vec<String> {
-    sidebar_items(layout, terminals, subagents)
+    super::sidebar_items(layout, terminals, subagents, |_| true)
       .iter()
       .filter_map(|item| match item {
         SidebarItem::Row(entry) => Some(entry.terminals().join("+")),
@@ -697,6 +718,31 @@ mod subagent_tests {
     let (layout, terminals) = (layout_with(&[], vec![top("t1")]), team());
     assert_eq!(rows(&layout, &terminals, Subagents::InGraph), ["t1", "t4"]);
     assert_eq!(rows(&layout, &terminals, Subagents::Listed).len(), 4);
+  }
+
+  #[test]
+  fn a_subagent_that_returns_to_a_shell_gets_its_row_back() {
+    let mut terminals = team();
+    terminals.terminals[2].status = Some(Status {
+      state: StatusState::Working,
+      app: "pi".into(),
+      title: String::new(),
+      msg: String::new(),
+      progress: None,
+    });
+    let layout = layout_with(&[], Vec::new());
+    let is_agent = |terminal: &hc_proto::types::Terminal| terminal.status.is_some();
+    let items = sidebar_items(&layout, &terminals, Subagents::InGraph, is_agent);
+    assert!(
+      items
+        .iter()
+        .any(|item| matches!(item, SidebarItem::Row(entry) if entry.terminals() == ["t2"]))
+    );
+    let mut layout = layout_with(&["t1", "t2"], Vec::new());
+    assert_eq!(active_owner(&layout, &terminals, is_agent), None);
+    layout.show("t1");
+    close_left_subagents(&mut layout, &terminals, is_agent);
+    assert!(layout.shown().contains(&"t2"));
   }
 
   #[test]
@@ -725,16 +771,16 @@ mod subagent_tests {
       rows(&layout, &terminals, Subagents::InGraph),
       ["t1+t2", "t4"]
     );
-    assert_eq!(active_owner(&layout, &terminals), None);
+    assert_eq!(active_owner(&layout, &terminals, |_| true), None);
   }
 
   #[test]
   fn an_open_subagent_stands_for_its_session_until_it_is_left() {
     let terminals = team();
     let mut layout = layout_with(&["t3", "t1", "t4", "t2"], Vec::new());
-    assert_eq!(active_owner(&layout, &terminals), Some("t1"));
+    assert_eq!(active_owner(&layout, &terminals, |_| true), Some("t1"));
     layout.show("t4");
-    close_left_subagents(&mut layout, &terminals);
+    close_left_subagents(&mut layout, &terminals, |_| true);
     assert_eq!(layout.shown(), ["t1", "t4"]);
     assert_eq!(layout.focused(), Some("t4"));
   }

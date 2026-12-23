@@ -68,7 +68,7 @@ impl Workspace {
       .filter_map(|address| {
         let bounds = self.card_bounds(graph, address)?;
         let at = on_screen(bounds.origin);
-        let card = self.graph_card(address, bounds.origin + middle, items, zoom, cx);
+        let card = self.graph_card(graph, address, bounds.origin + middle, items, zoom, cx);
         Some(card.absolute().left(at.x).top(at.y).into_any_element())
       })
       .collect();
@@ -95,17 +95,15 @@ impl Workspace {
       Indicator::NeedsYou => Some(StatusMark::NeedsYou),
       Indicator::Done => Some(StatusMark::Done),
       Indicator::Finished => Some(StatusMark::Ended),
-      Indicator::Quiet => {
-        let is_agent = terminal.status.is_some() || Agent::of(terminal).is_some();
-        is_agent.then_some(StatusMark::Idle)
-      }
+      Indicator::Quiet => runs_agent(terminal).then_some(StatusMark::Idle),
     }
   }
 
-  /// One session's card, with its clicks and drags. `origin` is where it is in the graph's own
-  /// coordinates.
+  /// A session's card or the folder's, with its clicks and drags. `origin` is where it is in the
+  /// graph's own coordinates.
   fn graph_card(
     &self,
+    graph: &Graph,
     address: &str,
     origin: Point<Pixels>,
     items: &[SidebarItem],
@@ -115,10 +113,14 @@ impl Workspace {
     let colors = Colors::active(cx);
     let terminal = self.terminals.get(address);
     let model = self.models.get(address).map(String::as_str);
-    let logo = model
-      .and_then(model_logo)
-      .or_else(|| terminal.and_then(Agent::of).map(Agent::logo))
-      .map_or(ICON_TERMINAL, |logo| logo.path());
+    let logo = if graph.folder_at(address).is_some() {
+      ICON_FOLDER
+    } else {
+      model
+        .and_then(model_logo)
+        .or_else(|| terminal.and_then(Agent::of).map(Agent::logo))
+        .map_or(ICON_TERMINAL, |logo| logo.path())
+    };
     let status = self.status_mark(address);
     let details: Vec<&str> = model
       .into_iter()
@@ -136,7 +138,7 @@ impl Workspace {
       .and_then(|view| view.selected.as_deref());
     let card = NodeCard {
       logo,
-      name: node_label(&self.layout, &self.terminals, items, address).into(),
+      name: self.card_name(graph, items, address).into(),
       details: (!details.is_empty()).then(|| details.join(" · ").into()),
       status,
       selected: selected == Some(address),

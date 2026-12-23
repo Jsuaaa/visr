@@ -1,4 +1,4 @@
-//! A folder's sessions, or a single one, drawn as a graph in place of the panes.
+//! A folder's agents, or a single session's, drawn as a graph in place of the panes.
 
 use app_state::graph::{self, Graph, Spot, Toward, activity, node_label};
 use app_state::indicator;
@@ -24,8 +24,6 @@ mod cards;
 const NODE_WIDTH: f32 = 208.0;
 const COLUMN_GAP: f32 = 24.0;
 const ROW_GAP: f32 = 56.0;
-/// The extra room above the unconnected row, so the team above reads on its own.
-const UNCONNECTED_GAP: f32 = 32.0;
 /// How far the pointer may travel on a card and still count as a click, not a move.
 const CLICK_SLOP: f32 = 4.0;
 /// The widest a card grows by itself to show a long name. Past it the name is cut.
@@ -133,7 +131,8 @@ impl Workspace {
     }
   }
 
-  /// Opens the graph of `scope`, or switches to it.
+  /// Opens the graph of `scope`, or switches to it. A row in a folder opens its folder's graph,
+  /// with the row selected.
   pub(super) fn open_graph(
     &mut self,
     scope: Option<Scope>,
@@ -147,13 +146,19 @@ impl Workspace {
       None => Tween::new(0.0, 1.0, now, motion::duration()),
     };
     let items = self.sidebar_items();
+    let (scope, row) = match scope {
+      Some(Scope::Row(row)) => match folder_of(&items, &row) {
+        Some(folder) => (Some(Scope::Folder(folder)), Some(row)),
+        None => (Some(Scope::Row(row)), None),
+      },
+      scope => (scope, None),
+    };
     let shown = scope.and_then(|scope| {
-      let graph = graph::graph(&items, &scope, &self.terminals)?;
+      let graph = graph::graph(&items, &scope, &self.terminals, runs_agent)?;
       Some((scope, graph))
     });
-    let selected = shown
-      .as_ref()
-      .and_then(|(_, graph)| graph.pick(self.layout.focused()));
+    let wanted = row.as_deref().into_iter().chain(self.layout.focused());
+    let selected = shown.as_ref().and_then(|(_, graph)| graph.pick(wanted));
     let card_width = shown.as_ref().map_or(NODE_WIDTH, |(_, graph)| {
       self.fitted_card_width(graph, &items, window, cx)
     });
@@ -202,7 +207,7 @@ impl Workspace {
       return;
     };
     let items = self.sidebar_items();
-    let Some(fresh) = graph::graph(&items, &scope, &self.terminals) else {
+    let Some(fresh) = graph::graph(&items, &scope, &self.terminals, runs_agent) else {
       self.close_graph();
       return;
     };
@@ -389,6 +394,14 @@ impl Workspace {
     self.graph_widths.get(address).copied().unwrap_or(fitted)
   }
 
+  /// What `node`'s card is called: its folder's name, or its session's.
+  fn card_name(&self, graph: &Graph, items: &[SidebarItem], node: &str) -> String {
+    match graph.folder_at(node).and_then(|id| self.layout.folder(id)) {
+      Some(folder) => folder.name.clone(),
+      None => node_label(&self.layout, &self.terminals, items, node),
+    }
+  }
+
   /// The card width that shows every name and model in `graph` in full, between the narrowest card
   /// and `FITTED_WIDTH_MAX`.
   fn fitted_card_width(
@@ -413,7 +426,7 @@ impl Workspace {
     let widest = graph
       .nodes()
       .map(|address| {
-        let name = node_label(&self.layout, &self.terminals, items, address);
+        let name = self.card_name(graph, items, address);
         let name = text_width(name, NODE_NAME_SIZE, NODE_NAME_WEIGHT);
         let model = self.models.get(address).cloned().unwrap_or_default();
         name.max(text_width(model, TEXT_XS, style.font_weight))
@@ -585,9 +598,10 @@ impl Workspace {
       .child(close);
     let body = match &view.shown {
       None => graph_message("Open a terminal to see its graph.", colors),
-      Some((_, graph)) if graph.nodes().next().is_none() => {
-        graph_message("This folder has no sessions yet.", colors)
-      }
+      Some((_, graph)) if graph.nodes().next().is_none() => graph_message(
+        "No agents are running here. Start one to see it in the graph.",
+        colors,
+      ),
       Some((_, graph)) => div()
         .flex_1()
         .min_h_0()
@@ -688,6 +702,12 @@ impl Workspace {
   }
 }
 
+/// Whether a coding agent, or a program that reports its status like one, runs in `terminal`.
+pub(super) fn runs_agent(terminal: &Terminal) -> bool {
+  terminal.state == TerminalState::Live
+    && (terminal.status.is_some() || Agent::of(terminal).is_some())
+}
+
 /// A line of text in the middle of the graph's body, for when there is no graph to draw.
 fn graph_message(message: &'static str, colors: Colors) -> AnyElement {
   div()
@@ -700,11 +720,6 @@ fn graph_message(message: &'static str, colors: Colors) -> AnyElement {
     .into_any_element()
 }
 
-/// The rows drawn: the graph's rows, then the unconnected one when it has nodes.
-fn drawn_rows(graph: &Graph) -> usize {
-  graph.rows.len() + usize::from(!graph.unconnected.is_empty())
-}
-
 /// How far `count` things of `size` reach with `gap` between them.
 fn span(count: usize, size: f32, gap: f32) -> f32 {
   let count = count as f32;
@@ -713,35 +728,19 @@ fn span(count: usize, size: f32, gap: f32) -> f32 {
 
 /// The graph's full size, with cards `width` wide: the widest row, every row and the gaps.
 fn graph_size(graph: &Graph, width: f32) -> Size<Pixels> {
-  let widest = graph
-    .rows
-    .iter()
-    .chain([&graph.unconnected])
-    .map(Vec::len)
-    .max()
-    .unwrap_or(0);
-  let gap_above_unconnected = if !graph.rows.is_empty() && !graph.unconnected.is_empty() {
-    UNCONNECTED_GAP
-  } else {
-    0.0
-  };
+  let widest = graph.rows.iter().map(Vec::len).max().unwrap_or(0);
   size(
     px(span(widest, width, COLUMN_GAP)),
-    px(span(drawn_rows(graph), NODE_HEIGHT, ROW_GAP) + gap_above_unconnected),
+    px(span(graph.rows.len(), NODE_HEIGHT, ROW_GAP)),
   )
 }
 
 /// Where a node's top left corner sits, with cards `width` wide. Each row is centered in the
-/// graph's width; the unconnected row drops by its gap when there are rows above it.
+/// graph's width.
 fn node_origin(graph: &Graph, spot: Spot, width: f32) -> Point<Pixels> {
   let middle = f32::from(graph_size(graph, width).width) / 2.0;
   let x = middle + spot.offset * (width + COLUMN_GAP) - width / 2.0;
-  let gap = if graph.is_unconnected_row(spot.row) && spot.row > 0 {
-    UNCONNECTED_GAP
-  } else {
-    0.0
-  };
-  let y = spot.row as f32 * (NODE_HEIGHT + ROW_GAP) + gap;
+  let y = spot.row as f32 * (NODE_HEIGHT + ROW_GAP);
   point(px(x), px(y))
 }
 
@@ -803,8 +802,8 @@ mod tests {
         .collect::<Vec<_>>()
     };
     let graph = Graph {
+      folder: None,
       rows: vec![names(&["a"]), names(&["b", "c", "d", "e", "f"])],
-      unconnected: names(&["g", "h"]),
       lines: Vec::new(),
     };
     let size = graph_size(&graph, NODE_WIDTH);
@@ -812,12 +811,7 @@ mod tests {
       let spot = graph.spot(address).expect("every name is a node");
       node_origin(&graph, spot, NODE_WIDTH)
     };
-    let rows = [
-      names(&["a"]),
-      names(&["b", "c", "d", "e", "f"]),
-      names(&["g", "h"]),
-    ];
-    for row in &rows {
+    for row in &graph.rows {
       for (i, a) in row.iter().enumerate() {
         for b in &row[i + 1..] {
           let gap = (origin(a).x - origin(b).x).abs();
@@ -837,8 +831,6 @@ mod tests {
         "{node} is past the bottom"
       );
     }
-    let unconnected = origin("g").y;
-    let last_row = origin("b").y;
-    assert!(unconnected >= last_row + px(NODE_HEIGHT + ROW_GAP + UNCONNECTED_GAP));
+    assert!(origin("b").y >= origin("a").y + px(NODE_HEIGHT + ROW_GAP));
   }
 }
