@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows what each one is doing, and open any of them from there
 - A folder's graph starts at the folder, with its agents and their subagents under it; plain shells
   are left out
+- Start a terminal in a sidebar folder with its + button
 - Open or close the graph with Cmd+G / Ctrl+Shift+G
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
 - Graph cards show the logo of the model each agent uses, read from the sessions of Claude Code,

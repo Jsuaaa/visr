@@ -707,9 +707,15 @@ impl Layout {
   /// Opens a tab like `new_tab`; when the tab that was active sits in a folder, the terminal goes
   /// last in that folder and the folder opens. Otherwise it stays unlisted, at the top level.
   pub fn new_tab_in_active_folder(&mut self, terminal: &str) {
-    let folder = self.active().and_then(|tab| self.tab_folder(tab));
+    match self.active().and_then(|tab| self.tab_folder(tab)) {
+      Some(id) => self.new_tab_in_folder(terminal, id),
+      None => self.new_tab(terminal),
+    }
+  }
+
+  /// Opens a tab in `id`, adding it last and expanding the folder.
+  pub fn new_tab_in_folder(&mut self, terminal: &str, id: FolderId) {
     self.new_tab(terminal);
-    let Some(id) = folder else { return };
     self.unlist(terminal);
     let mut slots = self.slots();
     for slot in &mut slots {

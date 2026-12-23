@@ -17,6 +17,26 @@ impl Workspace {
     }
   }
 
+  /// Starts a shell in a new tab in the selected sidebar folder.
+  pub(super) fn new_tab_in_folder(
+    &mut self,
+    folder: FolderId,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.layout.folder(folder).is_none() {
+      return;
+    }
+    let size = self
+      .new_pane_cells(None, cx)
+      .or_else(|| self.focused_size(cx));
+    if let Some(address) = self.start(Vec::new(), size, None) {
+      self.layout.new_tab_in_folder(&address, folder);
+      self.close_graph();
+      self.changed(window, cx);
+    }
+  }
+
   /// A new tab running `argv` (the shell when empty) in `cwd` (the home folder when `None`),
   /// sized from the layout. Says whether it started.
   pub(super) fn open_tab(&mut self, argv: Vec<String>, cwd: Option<String>, cx: &App) -> bool {

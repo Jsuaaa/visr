@@ -1,15 +1,15 @@
 //! The sidebar: its rows and folders, the context menus, renaming and reordering.
 
 use gpui::FontWeight;
+use ui::button::{IconButtonStyle, icon_button_with_style};
 use ui::text_field::field_frame;
-use ui::tokens::ControlSize;
+use ui::tokens::{ControlSize, SIDEBAR_ACTION_SIZE};
+use ui::tooltip::tooltip;
 
 use super::*;
 
 /// The name a folder starts with, until its rename ends.
 const NEW_FOLDER_NAME: &str = "New folder";
-/// The close slot at a sidebar line's end; the graph button beside it is as wide.
-pub(super) const CLOSE_SLOT: f32 = 20.0;
 
 /// What a row does when opened, with the workspace it acts on.
 type OnOpen = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
@@ -21,8 +21,8 @@ struct SidebarRow {
   name: String,
   /// `None` keeps the dot's room empty.
   dot: Option<Indicator>,
-  /// How many rows need a person, shown in the folder line's close slot as a second cue besides
-  /// the dot's color. Only folders set it.
+  /// How many rows need a person, shown before the dot as a second cue besides its color. Only
+  /// folders set it.
   blocked: Option<String>,
   is_active: bool,
   is_live: bool,
@@ -30,7 +30,9 @@ struct SidebarRow {
   in_folder: bool,
   /// What clicking the row does.
   on_open: Option<OnOpen>,
-  /// Drawn just before the close slot, for a folder and a session with subagents.
+  /// Drawn before a folder's graph button.
+  add_button: Option<AnyElement>,
+  /// Drawn just before a session's close button, or at the end of a folder's line.
   graph_button: Option<AnyElement>,
 }
 
@@ -245,7 +247,8 @@ impl Workspace {
   }
 
   /// Draws the parts every sidebar line shares, with its menu and its name to edit. Only a row
-  /// has a close button; a folder's line keeps its room, so the dots line up.
+  /// has a close button; a folder's line has its graph button there, or keeps the room, so the
+  /// dots line up.
   fn sidebar_row(&self, content: SidebarRow, cx: &mut Context<Self>) -> AnyElement {
     let colors = self.colors(cx);
     let SidebarRow {
@@ -258,7 +261,8 @@ impl Workspace {
       is_live,
       in_folder,
       on_open,
-      graph_button,
+      mut add_button,
+      mut graph_button,
     } = content;
     let (id, row) = match &key {
       SidebarKey::Row(row) => (format!("row-{row}"), Some(row.clone())),
@@ -311,14 +315,14 @@ impl Workspace {
         .into_any_element(),
     };
     let close_slot = div()
-      .h(px(CLOSE_SLOT))
-      .min_w(px(CLOSE_SLOT))
+      .h(px(SIDEBAR_ACTION_SIZE))
+      .min_w(px(SIDEBAR_ACTION_SIZE))
       .flex()
       .items_center()
       .justify_center()
       .rounded(px(RADIUS_SM))
       .text_color(dim);
-    let close = match row {
+    let end = match row {
       Some(closing) => close_slot
         .id(SharedString::from(format!("close-{closing}")))
         .hover(|button| button.bg(colors.surface_hover_strong))
@@ -335,13 +339,19 @@ impl Workspace {
           workspace.close_row(&closing, cx);
         }))
         .into_any_element(),
-      None => close_slot
+      None => graph_button
+        .take()
+        .or_else(|| add_button.take())
+        .unwrap_or_else(|| close_slot.into_any_element()),
+    };
+    let blocked = blocked.map(|count| {
+      div()
+        .flex_none()
         .text_size(px(TEXT_XS))
         .font_weight(FontWeight::BOLD)
         .text_color(colors.status_blocked)
-        .children(blocked)
-        .into_any_element(),
-    };
+        .child(count)
+    });
     list_row(SharedString::from(id), RowSize::Regular, is_active, colors)
       .mx_2()
       .group("row")
@@ -365,11 +375,13 @@ impl Workspace {
       .when(in_folder, |line| line.child(indent()))
       .child(icon)
       .child(label)
+      .children(blocked)
       .child(dot(
         indicator.map(|indicator| indicator_color(indicator, colors)),
       ))
+      .children(add_button)
       .children(graph_button)
-      .child(close)
+      .child(end)
       .children(marker)
       .into_any_element()
   }
@@ -434,6 +446,7 @@ impl Workspace {
         workspace.layout.select_tab(index);
         workspace.changed(window, cx);
       })),
+      add_button: None,
       graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
@@ -465,6 +478,7 @@ impl Workspace {
           workspace.changed(window, cx);
         })
       }),
+      add_button: None,
       graph_button: self.row_graph_button(entry, cx),
     };
     self.sidebar_row(content, cx)
@@ -500,6 +514,22 @@ impl Workspace {
         workspace.layout.toggle_folder(id);
         workspace.changed(window, cx);
       })),
+      add_button: Some(
+        icon_button_with_style(
+          SharedString::from(format!("new-shell-{id}")),
+          IconButtonStyle::Sidebar { selected: false },
+          colors,
+        )
+        .opacity(0.0)
+        .group_hover("row", |button| button.opacity(1.0))
+        .tooltip(tooltip("New terminal in folder", None))
+        .child(small_icon(ICON_ADD, colors.text_muted, IconSize::Small))
+        .on_click(cx.listener(move |workspace, _, window, cx| {
+          cx.stop_propagation();
+          workspace.new_tab_in_folder(id, window, cx);
+        }))
+        .into_any_element(),
+      ),
       graph_button: self
         .config
         .graph_view
