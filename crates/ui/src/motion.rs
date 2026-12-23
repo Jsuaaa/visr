@@ -4,12 +4,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{App, ElementId, Window};
+use gpui::{App, ElementId, Svg, TimedTransformation, Transformation, Window};
 
 /// How long layout changes take: quick enough not to wait on, slow enough to follow.
 const DURATION: Duration = Duration::from_millis(200);
 /// How long a control takes to change state, as when the pointer enters a button.
 const CONTROL_DURATION: Duration = Duration::from_millis(150);
+/// How long an icon that says there is work under way takes to turn once.
+const SPIN: Duration = Duration::from_millis(1200);
 
 /// The system asks for less motion: changes happen at once.
 static REDUCED: AtomicBool = AtomicBool::new(false);
@@ -42,6 +44,16 @@ pub fn animated(id: impl Into<ElementId>, target: f32, window: &mut Window, cx: 
     window.request_animation_frame();
   }
   tween.value(now)
+}
+
+/// Turns `icon` for as long as it is drawn, to say there is work under way. It stays still when the
+/// system asks for less motion. The window moves the icon by itself, without drawing its view again.
+pub fn spinning(icon: Svg) -> Svg {
+  let period = unless_reduced(SPIN);
+  icon.with_timed_transformation(TimedTransformation::rotation(
+    period,
+    Transformation::default(),
+  ))
 }
 
 /// Reads the system's reduce motion setting; call it again to notice a change.

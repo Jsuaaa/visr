@@ -22,6 +22,7 @@ impl Workspace {
     }
     self.remove_clean_exits();
     self.changed(window, cx);
+    self.look_at_models(cx);
   }
 
   pub(super) fn remove_clean_exits(&self) {
@@ -130,7 +131,24 @@ impl Workspace {
           Change::Finished { .. } => finished = true,
           _ => {}
         }
+        let state = |terminals: &Terminals| {
+          let status = terminals.get(&event.terminal)?.status.as_ref()?;
+          Some(status.state)
+        };
+        let state_before = state(&self.terminals);
         self.terminals.apply(&event);
+        // An agent has just written its session when it starts or ends a turn.
+        let of_model = match event.change {
+          Change::Status { .. } => state(&self.terminals) != state_before,
+          Change::Created(_)
+          | Change::Foreground(_)
+          | Change::Finished { .. }
+          | Change::Removed => true,
+          _ => false,
+        };
+        if of_model {
+          self.look_at_model(&event.terminal, cx);
+        }
         // What the panel shows follows the active terminal's folder, which changes with its
         // foreground program and status.
         let of_panel = matches!(

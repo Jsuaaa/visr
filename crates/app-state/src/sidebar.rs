@@ -746,6 +746,7 @@ mod subagent_tests {
     assert!(!has_blocked_subagent(&entry("t1"), &terminals));
     terminals.terminals[2].status = Some(Status {
       state: StatusState::Blocked,
+      app: String::new(),
       title: String::new(),
       msg: String::new(),
       progress: None,

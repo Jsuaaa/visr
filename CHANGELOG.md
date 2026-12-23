@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows what each one is doing, and open any of them from there
 - Open or close the graph with Cmd+G / Ctrl+Shift+G
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
+- Graph cards show the logo of the model each agent uses, read from the sessions of Claude Code,
+  Codex, OpenCode and pi, and its status as an icon that turns while it works
+- Zoom the graph with a pinch, Cmd+scroll / Ctrl+scroll, the + and - keys or its buttons, and fit
+  it to the window with 0
 - Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
   dragged to widen it further, or double-clicked to reset it
 - Make the window see-through with a background opacity and an optional blur, from Settings or a `[window]` table in `config.toml`; the sidebar stays more opaque than the terminals in a see-through window

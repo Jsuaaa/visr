@@ -213,18 +213,6 @@ pub fn indicator(terminal: &Terminal) -> Indicator {
   }
 }
 
-/// The word that says a status without color, the second cue next to its dot. `None` for a quiet
-/// terminal, which has nothing to say.
-pub fn indicator_word(indicator: Indicator) -> Option<&'static str> {
-  match indicator {
-    Indicator::Quiet => None,
-    Indicator::Working => Some("Working"),
-    Indicator::NeedsYou => Some("Needs you"),
-    Indicator::Done => Some("Done"),
-    Indicator::Finished => Some("Ended"),
-  }
-}
-
 /// The dot for a group of terminals: the one that needs a person most.
 pub fn most_urgent(indicators: impl IntoIterator<Item = Indicator>) -> Indicator {
   let urgency = |indicator: &Indicator| match indicator {
@@ -343,15 +331,6 @@ mod tests {
   }
 
   #[test]
-  fn every_status_but_quiet_has_a_word() {
-    assert_eq!(indicator_word(Indicator::Working), Some("Working"));
-    assert_eq!(indicator_word(Indicator::NeedsYou), Some("Needs you"));
-    assert_eq!(indicator_word(Indicator::Done), Some("Done"));
-    assert_eq!(indicator_word(Indicator::Finished), Some("Ended"));
-    assert_eq!(indicator_word(Indicator::Quiet), None);
-  }
-
-  #[test]
   fn blocked_rows_are_counted_in_a_short_label() {
     let label = |dots: &[Indicator]| blocked_label(dots.iter().copied());
     assert_eq!(label(&[]), None);
@@ -380,6 +359,7 @@ mod tests {
     );
     terminals.terminals[0].status = Some(Status {
       state: StatusState::Working,
+      app: String::new(),
       title: String::new(),
       msg: String::new(),
       progress: None,

@@ -174,6 +174,7 @@ fn status_changes_do_not_move_nodes() {
   let status = |state| {
     Some(Status {
       state,
+      app: String::new(),
       title: String::new(),
       msg: String::new(),
       progress: None,
@@ -208,6 +209,7 @@ fn selection_stays_or_falls_back() {
 fn status(title: &str, msg: &str) -> Option<Status> {
   Some(Status {
     state: StatusState::Working,
+    app: String::new(),
     title: title.into(),
     msg: msg.into(),
     progress: None,

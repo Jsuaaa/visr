@@ -67,6 +67,7 @@ mod files;
 mod font_view;
 mod graph;
 mod keys_view;
+mod models;
 mod panel;
 mod panes;
 mod reload;
@@ -284,6 +285,10 @@ pub(crate) struct Workspace {
   graph_moved: HashMap<String, Point<Pixels>>,
   /// How wide the person dragged graph cards, by address, kept as long as `graph_moved`.
   graph_widths: HashMap<String, f32>,
+  /// The model each agent was last seen using, by its terminal's address.
+  models: HashMap<String, String>,
+  /// The looks at the agents' models under way, by address; a newer one replaces it.
+  model_looks: HashMap<String, Task<()>>,
   /// Where each pane and the area they share were laid out, for a zoom to grow from.
   pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
   panes_area: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -477,6 +482,8 @@ impl Workspace {
       graph: None,
       graph_moved: HashMap::new(),
       graph_widths: HashMap::new(),
+      models: HashMap::new(),
+      model_looks: HashMap::new(),
       pane_bounds: Rc::default(),
       panes_area: Rc::default(),
       focus_handle: cx.focus_handle(),
@@ -492,6 +499,7 @@ impl Workspace {
     workspace.apply_window_look(window);
     workspace.reload_theme(window, cx);
     workspace.check_core_update(cx);
+    workspace.look_at_models(cx);
     workspace
   }
 

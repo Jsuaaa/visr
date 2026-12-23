@@ -1,39 +1,41 @@
 //! A folder's sessions, or a single one, drawn as a graph in place of the panes.
 
 use app_state::graph::{self, Graph, Spot, Toward, activity, node_label};
-use app_state::{indicator, indicator_word};
-use ui::icons::ICON_GRAPH;
-use ui::tokens::{MIN_HIT_HEIGHT, PANE_BORDER_WIDTH, PANE_RADIUS, RADIUS_MD};
+use app_state::indicator;
+use gpui::{PinchEvent, Size, TextRun, size};
+use ui::icons::{ICON_ADD, ICON_GRAPH, ICON_REMOVE};
+use ui::node_card::{
+  NODE_CHROME, NODE_HEIGHT, NODE_NAME_SIZE, NODE_NAME_WEIGHT, NodeCard, node_card,
+};
+use ui::status::StatusMark;
+use ui::tokens::{MIN_HIT_HEIGHT, PANE_BORDER_WIDTH, PANE_RADIUS};
 use ui::tooltip::tooltip;
 
 use super::panes::header_left;
-use super::sidebar::{CLOSE_SLOT, indicator_color};
+use super::sidebar::CLOSE_SLOT;
 use super::*;
+use crate::agents::{Agent, model_logo};
+use camera::{Camera, ZOOM_STEP};
 
-const NODE_WIDTH: f32 = 184.0;
-const NODE_HEIGHT: f32 = 52.0;
+mod camera;
+mod cards;
+
+/// The narrowest a card is.
+const NODE_WIDTH: f32 = 208.0;
 const COLUMN_GAP: f32 = 24.0;
-const ROW_GAP: f32 = 48.0;
+const ROW_GAP: f32 = 56.0;
 /// The extra room above the unconnected row, so the team above reads on its own.
 const UNCONNECTED_GAP: f32 = 32.0;
-const GRAPH_PADDING: f32 = 24.0;
-/// A card's side padding inside its 1 px border.
-const NODE_PADDING_X: f32 = 12.0;
-/// The selected card's side padding, 1 px less to make room for its 2 px border.
-const SELECTED_PADDING_X: f32 = NODE_PADDING_X - 1.0;
 /// How far the pointer may travel on a card and still count as a click, not a move.
 const CLICK_SLOP: f32 = 4.0;
-/// The status dot's size, and the gap between the dot, the name and the status word.
-const DOT_SIZE: f32 = 6.0;
-const NAME_GAP: f32 = 8.0;
-/// Everything on a card's first line besides its name and word: border, padding, dot and gaps.
-const CARD_CHROME: f32 = 2.0 + 2.0 * NODE_PADDING_X + DOT_SIZE + 2.0 * NAME_GAP;
 /// The widest a card grows by itself to show a long name. Past it the name is cut.
 const FITTED_WIDTH_MAX: f32 = 2.0 * NODE_WIDTH;
 /// How narrow and how wide a card can be dragged.
 const NODE_WIDTH_RANGE: (f32, f32) = (NODE_WIDTH, 3.0 * NODE_WIDTH);
-/// The strip on a card's right edge that takes the pointer to resize it.
-const RESIZE_STRIP: f32 = 8.0;
+/// How much a scroll of one pixel with the zoom modifier held changes the size.
+const SCROLL_ZOOM: f32 = 0.005;
+/// Room for the size in the header, so the buttons beside it stay put.
+const ZOOM_LABEL_WIDTH: f32 = 40.0;
 
 /// The graph drawn in place of the panes: whose sessions, what it shows, and its fade.
 pub(super) struct GraphView {
@@ -47,8 +49,9 @@ pub(super) struct GraphView {
   pub(super) fade: Tween,
   /// How wide cards are drawn unless the person resized them: wide enough for the longest name.
   card_width: f32,
-  /// How far the person has dragged the canvas from its centered spot.
-  pan: Point<Pixels>,
+  camera: Camera,
+  /// Whether the camera follows the graph as it grows, until the person moves it.
+  follows: bool,
   drag: Option<GraphDrag>,
 }
 
@@ -160,9 +163,11 @@ impl Workspace {
       card_width,
       open: true,
       fade,
-      pan: Point::default(),
+      camera: Camera::default(),
+      follows: true,
       drag: None,
     });
+    self.fit_graph();
     window.focus(&self.focus_handle, cx);
     cx.notify();
   }
@@ -207,6 +212,65 @@ impl Workspace {
       .chain(self.layout.focused());
     view.selected = fresh.pick(wanted);
     *graph = fresh;
+    if view.follows {
+      self.fit_graph();
+    }
+  }
+
+  /// Where the graph is drawn on screen: the panes' area without the header.
+  fn graph_area(&self) -> Option<Bounds<Pixels>> {
+    let area = (*self.panes_area.borrow())?;
+    let header = px(PANE_HEADER_HEIGHT);
+    Some(Bounds::new(
+      point(area.origin.x, area.origin.y + header),
+      size(area.size.width, area.size.height - header),
+    ))
+  }
+
+  /// Where a card is from the graph's middle, at full size.
+  fn card_bounds(&self, graph: &Graph, address: &str) -> Option<Bounds<Pixels>> {
+    let fitted = self.graph.as_ref()?.card_width;
+    let middle = graph_size(graph, fitted).center();
+    let at = match self.graph_moved.get(address) {
+      Some(moved) => *moved,
+      None => node_origin(graph, graph.spot(address)?, fitted),
+    };
+    let card = size(px(self.card_width(address)), px(NODE_HEIGHT));
+    Some(Bounds::new(at - middle, card))
+  }
+
+  /// Moves the camera to show every card.
+  fn fit_graph(&mut self) {
+    let content = self
+      .graph
+      .as_ref()
+      .and_then(|view| view.shown.as_ref())
+      .and_then(|(_, graph)| {
+        graph
+          .nodes()
+          .filter_map(|address| self.card_bounds(graph, address))
+          .reduce(|all, card| all.union(&card))
+      });
+    let (Some(content), Some(area)) = (content, self.graph_area()) else {
+      return;
+    };
+    if let Some(view) = self.graph.as_mut() {
+      view.camera = Camera::fitted(content, area.size);
+      view.follows = true;
+    }
+  }
+
+  /// Draws the graph `factor` times as big around `at` in the window, or around the middle.
+  fn zoom_graph(&mut self, factor: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+    let middle = self.graph_area().map(|area| area.center());
+    let anchor = at
+      .zip(middle)
+      .map_or_else(Point::default, |(at, middle)| at - middle);
+    if let Some(view) = self.graph.as_mut() {
+      view.camera = view.camera.zoomed(factor, anchor);
+      view.follows = false;
+      cx.notify();
+    }
   }
 
   /// Shows `address` in its pane and closes the graph. Does nothing while the graph fades out,
@@ -235,10 +299,8 @@ impl Workspace {
     self.changed(window, cx);
   }
 
-  /// The graph's own keys: Esc closes it, the arrows move the selection and Enter opens the
-  /// selected session. Says whether `key` was one of them.
-  // ponytail: the selected node isn't panned into view; set `pan` from its origin if folders
-  // outgrow the area.
+  /// The graph's own keys: Esc closes it, the arrows move the selection, Enter opens the selected
+  /// session, + and - zoom, and 0 fits the graph. Says whether `key` was one of them.
   pub(super) fn graph_key(
     &mut self,
     key: &str,
@@ -258,20 +320,37 @@ impl Workspace {
         }
         return true;
       }
+      // The key that types + is = on many keyboards.
+      "+" | "=" => {
+        self.zoom_graph(ZOOM_STEP, None, cx);
+        return true;
+      }
+      "-" => {
+        self.zoom_graph(1.0 / ZOOM_STEP, None, cx);
+        return true;
+      }
+      "0" => {
+        self.fit_graph();
+        cx.notify();
+        return true;
+      }
       "up" => Toward::Up,
       "down" => Toward::Down,
       "left" => Toward::Left,
       "right" => Toward::Right,
       _ => return false,
     };
-    let Some(view) = self.graph.as_mut() else {
-      return true;
-    };
-    let (Some((_, graph)), Some(from)) = (&view.shown, view.selected.as_deref()) else {
-      return true;
-    };
-    if let Some(next) = graph.step(from, toward) {
-      view.selected = Some(next.to_string());
+    let step = self.graph.as_ref().and_then(|view| {
+      let (_, graph) = view.shown.as_ref()?;
+      let next = graph.step(view.selected.as_deref()?, toward)?;
+      Some((next.to_string(), self.card_bounds(graph, next)?))
+    });
+    let area = self.graph_area();
+    if let (Some((next, card)), Some(view)) = (step, self.graph.as_mut()) {
+      view.selected = Some(next);
+      if let Some(area) = area {
+        view.camera = view.camera.revealing(card, area.size);
+      }
       cx.notify();
     }
     true
@@ -301,35 +380,30 @@ impl Workspace {
     self.graph_widths.get(address).copied().unwrap_or(fitted)
   }
 
-  /// The card width that shows every name in `graph` in full, beside the longest status word
-  /// so a status change never resizes the cards. Between the default and `FITTED_WIDTH_MAX`.
+  /// The card width that shows every name and model in `graph` in full, between the narrowest card
+  /// and `FITTED_WIDTH_MAX`.
   fn fitted_card_width(&self, graph: &Graph, items: &[SidebarItem], window: &Window) -> f32 {
     // The cards don't set a font, so they draw in the window's.
     let style = window.text_style();
-    let font_size = style.font_size.to_pixels(window.rem_size());
-    let text_width = |text: &str| {
-      let run = style.to_run(text.len());
+    let text_width = |text: String, size: f32, weight| {
+      let mut run: TextRun = style.to_run(text.len());
+      run.font.weight = weight;
       let line = window
         .text_system()
-        .shape_line(text.to_string().into(), font_size, &[run], None);
+        .shape_line(text.into(), px(size), &[run], None);
       f32::from(line.width)
     };
-    let indicators = [
-      Indicator::Working,
-      Indicator::NeedsYou,
-      Indicator::Done,
-      Indicator::Finished,
-    ];
-    let word = indicators
-      .into_iter()
-      .filter_map(indicator_word)
-      .map(text_width)
-      .fold(0.0, f32::max);
-    let name = graph
+    let widest = graph
       .nodes()
-      .map(|address| text_width(&node_label(&self.layout, &self.terminals, items, address)))
+      .map(|address| {
+        let name = node_label(&self.layout, &self.terminals, items, address);
+        let name = text_width(name, NODE_NAME_SIZE, NODE_NAME_WEIGHT);
+        let model = self.models.get(address).cloned().unwrap_or_default();
+        name.max(text_width(model, TEXT_XS, style.font_weight))
+      })
       .fold(0.0, f32::max);
-    (name + word + CARD_CHROME).clamp(NODE_WIDTH, FITTED_WIDTH_MAX)
+    // Rounded up, or a width between two pixels cuts the last letter.
+    (widest.ceil() + NODE_CHROME).clamp(NODE_WIDTH, FITTED_WIDTH_MAX)
   }
 
   /// A press on a card's right edge starts resizing it; a double click gives back its width.
@@ -358,10 +432,12 @@ impl Workspace {
       view.drag = None;
       return;
     }
+    let zoom = view.camera.zoom;
     match &mut view.drag {
       None => return,
       Some(GraphDrag::Pan { last }) => {
-        view.pan += event.position - *last;
+        view.camera.pan += event.position - *last;
+        view.follows = false;
         *last = event.position;
       }
       Some(GraphDrag::Card {
@@ -375,6 +451,9 @@ impl Workspace {
           return;
         }
         *moved = true;
+        // The person arranges the graph now, so it stays where they see it.
+        view.follows = false;
+        let travel = point(travel.x / zoom, travel.y / zoom);
         self.graph_moved.insert(address.clone(), *origin + travel);
       }
       Some(GraphDrag::Resize {
@@ -382,7 +461,7 @@ impl Workspace {
         start_x,
         start_width,
       }) => {
-        let raw = *start_width + f32::from(event.position.x - *start_x);
+        let raw = *start_width + f32::from(event.position.x - *start_x) / zoom;
         let width = raw.clamp(NODE_WIDTH_RANGE.0, NODE_WIDTH_RANGE.1);
         self.graph_widths.insert(address.clone(), width);
       }
@@ -433,6 +512,42 @@ impl Workspace {
             workspace.changed(window, cx);
           }))
       });
+    let zoom_button = |id: &'static str, icon_path, hint, key: &str| {
+      icon_button(id, colors)
+        .child(icon(icon_path, colors.text_muted, IconSize::Small))
+        .when(open, |button| {
+          button.tooltip(tooltip(hint, Some(vec![key.to_string()])))
+        })
+    };
+    let zoom_controls = view.shown.is_some().then(|| {
+      div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .child(
+          zoom_button("graph-zoom-out", ICON_REMOVE, "Zoom out", "-").on_click(
+            cx.listener(|workspace, _, _, cx| workspace.zoom_graph(1.0 / ZOOM_STEP, None, cx)),
+          ),
+        )
+        .child(
+          caption(format!("{:.0}%", view.camera.zoom * 100.0), colors)
+            .w(px(ZOOM_LABEL_WIDTH))
+            .text_center(),
+        )
+        .child(
+          zoom_button("graph-zoom-in", ICON_ADD, "Zoom in", "+")
+            .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_graph(ZOOM_STEP, None, cx))),
+        )
+        .child(
+          zoom_button("graph-fit", ICON_EXPAND, "Fit to window", "0").on_click(cx.listener(
+            |workspace, _, _, cx| {
+              workspace.fit_graph();
+              cx.notify();
+            },
+          )),
+        )
+    });
     // With the sidebar hidden, the header sits under the traffic lights and the sidebar toggle,
     // as the top left pane's does.
     let hidden = 1.0 - self.sidebar.value(now);
@@ -449,6 +564,7 @@ impl Workspace {
         header.on_mouse_down(MouseButton::Left, on_titlebar_mouse_down)
       })
       .child(div().flex_1().min_w_0().truncate().child(title))
+      .children(zoom_controls)
       .child(close);
     let body = match &view.shown {
       None => graph_message("Open a terminal to see its graph.", colors),
@@ -472,23 +588,21 @@ impl Workspace {
           }),
         )
         .on_scroll(cx.listener(|workspace, event: &ScrollEvent, window, cx| {
-          if let Some(view) = workspace.graph.as_mut() {
-            view.pan += event.delta.pixel_delta(window.line_height());
+          let delta = event.delta.pixel_delta(window.line_height());
+          if event.modifiers.secondary(cx) {
+            let factor = (f32::from(delta.y) * SCROLL_ZOOM).exp();
+            workspace.zoom_graph(factor, Some(event.position), cx);
+          } else if let Some(view) = workspace.graph.as_mut() {
+            view.camera.pan += delta;
+            view.follows = false;
             cx.notify();
           }
         }))
-        .child(
-          // At least the area's size, so a graph that fits is centered, and one that doesn't
-          // starts from its edge instead of being cut on both sides.
-          div()
-            .flex_none()
-            .min_w_full()
-            .min_h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(self.graph_canvas(graph, items, cx)),
-        )
+        .on_pinch(cx.listener(|workspace, event: &PinchEvent, _, cx| {
+          workspace.zoom_graph(1.0 + event.delta, Some(event.position), cx);
+        }))
+        .relative()
+        .child(self.graph_canvas(graph, items, view.camera, cx))
         .into_any_element(),
     };
     let overlay = div()
@@ -569,209 +683,6 @@ impl Workspace {
       .child(drawn)
       .into_any_element()
   }
-
-  /// The graph at its full size: the lines under the nodes.
-  fn graph_canvas(
-    &self,
-    graph: &Graph,
-    items: &[SidebarItem],
-    cx: &mut Context<Self>,
-  ) -> AnyElement {
-    let colors = Colors::active(cx);
-    let fitted = self
-      .graph
-      .as_ref()
-      .map_or(NODE_WIDTH, |view| view.card_width);
-    let origin_of = |address: &str| {
-      let placed = self.graph_moved.get(address).copied();
-      placed.or_else(|| Some(node_origin(graph, graph.spot(address)?, fitted)))
-    };
-    let ends: Vec<(Point<Pixels>, Point<Pixels>)> = graph
-      .lines
-      .iter()
-      .filter_map(|line| {
-        let from = origin_of(&line.from)?;
-        let to = origin_of(&line.to)?;
-        Some((
-          point(
-            from.x + px(self.card_width(&line.from) / 2.0),
-            from.y + px(NODE_HEIGHT),
-          ),
-          point(to.x + px(self.card_width(&line.to) / 2.0), to.y),
-        ))
-      })
-      .collect();
-    let line_color = colors.text_muted;
-    let lines = canvas(
-      |_, _, _| {},
-      move |bounds, _, window, _| {
-        for (from, to) in ends {
-          let (from, to) = (bounds.origin + from, bounds.origin + to);
-          let bend = (from.y + to.y) / 2.0;
-          let mut path = gpui::PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(3.0)]);
-          path.move_to(from);
-          path.cubic_bezier_to(to, point(from.x, bend), point(to.x, bend));
-          if let Ok(path) = path.build() {
-            window.paint_path(path, line_color);
-          }
-        }
-      },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
-    let view = self.graph.as_ref();
-    let selected = view.and_then(|view| view.selected.as_deref());
-    let pan = view.map_or_else(Point::default, |view| view.pan);
-    let nodes = graph.nodes().filter_map(|address| {
-      let at = origin_of(address)?;
-      let terminal = self.terminals.get(address);
-      let state = terminal.map(indicator);
-      let needs_you = state == Some(Indicator::NeedsYou);
-      let is_selected = selected == Some(address);
-      // Plain shells and finished sessions are quieter, as the sidebar dims finished rows.
-      let quiet = terminal
-        .is_none_or(|terminal| terminal.status.is_none() || state == Some(Indicator::Finished));
-      let word = state.and_then(indicator_word).map(|word| {
-        let color = if needs_you {
-          colors.status_blocked
-        } else {
-          colors.text_muted
-        };
-        div().flex_none().text_color(color).child(word)
-      });
-      let doing = terminal.and_then(activity);
-      let border = if needs_you {
-        colors.status_blocked
-      } else if is_selected {
-        colors.border_focused
-      } else {
-        colors.border
-      };
-      let is_live = terminal.is_some_and(|terminal| terminal.state == TerminalState::Live);
-      let owned = address.to_string();
-      let edge_owner = owned.clone();
-      // Over the card's border, so the card's own padding and text don't move. Its line shows on
-      // hover, as the sidebar's edge does.
-      let resize = div()
-        .id(SharedString::from(format!("graph-node-edge-{address}")))
-        .group("graph-node-edge")
-        .absolute()
-        .top_0()
-        .right(px(-RESIZE_STRIP / 2.0))
-        .h_full()
-        .w(px(RESIZE_STRIP))
-        .flex()
-        .justify_center()
-        .cursor_col_resize()
-        .on_mouse_down(
-          MouseButton::Left,
-          cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-            cx.stop_propagation();
-            workspace.press_card_edge(&edge_owner, event);
-            cx.notify();
-          }),
-        )
-        .child(
-          div()
-            .w(px(2.0))
-            .h_full()
-            .group_hover("graph-node-edge", |line| line.bg(colors.border_focused)),
-        );
-      let first_line = div()
-        .flex()
-        .items_center()
-        .gap(px(NAME_GAP))
-        .child(
-          div()
-            .size(px(DOT_SIZE))
-            .flex_none()
-            .rounded_full()
-            .when_some(state, |slot, state| slot.bg(indicator_color(state, colors))),
-        )
-        .child(
-          div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .when(quiet, |name| name.text_color(colors.text_muted))
-            .child(node_label(&self.layout, &self.terminals, items, address)),
-        )
-        .children(word);
-      let card = div()
-        .id(SharedString::from(format!("graph-node-{address}")))
-        .absolute()
-        .left(at.x)
-        .top(at.y)
-        .w(px(self.card_width(address)))
-        .h(px(NODE_HEIGHT))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .rounded(px(RADIUS_MD))
-        // The selection's thicker border is its cue even when a blocked card keeps its color.
-        // The padding gives back the width it takes, so the text doesn't move.
-        .map(|card| {
-          if is_selected {
-            card.border_2().px(px(SELECTED_PADDING_X))
-          } else {
-            card.border_1().px(px(NODE_PADDING_X))
-          }
-        })
-        .border_color(border)
-        .bg(if is_selected {
-          colors.surface_active
-        } else {
-          colors.surface_raised
-        })
-        .when(is_live && !is_selected, |card| {
-          card.hover(|card| card.bg(colors.surface_raised_hover))
-        })
-        .map(|card| {
-          if is_live {
-            card
-              .cursor_pointer()
-              .active(|card| card.bg(colors.surface_active))
-          } else {
-            card.cursor_grab()
-          }
-        })
-        // Every card moves; a live one also opens on a press that doesn't move it.
-        .on_mouse_down(
-          MouseButton::Left,
-          cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-            cx.stop_propagation();
-            workspace.press_card(&owned, event.position, at);
-            cx.notify();
-          }),
-        )
-        .child(first_line)
-        .children(doing.map(|doing| {
-          div()
-            .truncate()
-            .text_color(colors.text_muted)
-            .child(doing.to_string())
-        }))
-        // GPUI can't tell whether the line was cut, so the full text is always one hover away.
-        .when_some(doing, |card, doing| {
-          card.tooltip(tooltip(doing.to_string(), None))
-        })
-        .child(resize);
-      Some(card)
-    });
-    let size = graph_size(graph, fitted);
-    div()
-      .relative()
-      .left(pan.x)
-      .top(pan.y)
-      .flex_none()
-      .w(size.width)
-      .h(size.height)
-      .child(lines)
-      .children(nodes)
-      .into_any_element()
-  }
 }
 
 /// A line of text in the middle of the graph's body, for when there is no graph to draw.
@@ -797,9 +708,8 @@ fn span(count: usize, size: f32, gap: f32) -> f32 {
   (count * size + (count - 1.0) * gap).max(0.0)
 }
 
-/// The graph's full size, with cards `width` wide: the widest row, every row, the gaps and the
-/// padding.
-fn graph_size(graph: &Graph, width: f32) -> gpui::Size<Pixels> {
+/// The graph's full size, with cards `width` wide: the widest row, every row and the gaps.
+fn graph_size(graph: &Graph, width: f32) -> Size<Pixels> {
   let widest = graph
     .rows
     .iter()
@@ -812,9 +722,9 @@ fn graph_size(graph: &Graph, width: f32) -> gpui::Size<Pixels> {
   } else {
     0.0
   };
-  gpui::size(
-    px(span(widest, width, COLUMN_GAP) + 2.0 * GRAPH_PADDING),
-    px(span(drawn_rows(graph), NODE_HEIGHT, ROW_GAP) + gap_above_unconnected + 2.0 * GRAPH_PADDING),
+  size(
+    px(span(widest, width, COLUMN_GAP)),
+    px(span(drawn_rows(graph), NODE_HEIGHT, ROW_GAP) + gap_above_unconnected),
   )
 }
 
@@ -828,7 +738,7 @@ fn node_origin(graph: &Graph, spot: Spot, width: f32) -> Point<Pixels> {
   } else {
     0.0
   };
-  let y = GRAPH_PADDING + spot.row as f32 * (NODE_HEIGHT + ROW_GAP) + gap;
+  let y = spot.row as f32 * (NODE_HEIGHT + ROW_GAP) + gap;
   point(px(x), px(y))
 }
 

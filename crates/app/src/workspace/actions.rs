@@ -252,10 +252,12 @@ impl Workspace {
       return;
     }
     let keystroke = &event.keystroke;
-    if self.graph_open()
-      && !keystroke.modifiers.modified()
-      && self.graph_key(&keystroke.key, window, cx)
-    {
+    // Shift is let through, as it types + on many keyboards.
+    let modifiers = gpui::Modifiers {
+      shift: false,
+      ..keystroke.modifiers
+    };
+    if self.graph_open() && !modifiers.modified() && self.graph_key(&keystroke.key, window, cx) {
       cx.stop_propagation();
     }
   }

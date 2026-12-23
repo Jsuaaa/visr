@@ -90,6 +90,9 @@ pub enum StatusState {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Status {
   pub state: StatusState,
+  /// The program that reports it (`pi`, `claude-code`), empty when it doesn't say.
+  #[serde(default)]
+  pub app: String,
   #[serde(default)]
   pub title: String,
   #[serde(default)]
