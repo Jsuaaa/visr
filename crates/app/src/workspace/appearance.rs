@@ -229,6 +229,14 @@ impl Workspace {
     self.graph_view_changed(window, cx);
   }
 
+  /// Picks which news of a session to tell the person about, and saves it right away.
+  pub(super) fn set_notifications(&mut self, on: config::Notifications, cx: &mut Context<Self>) {
+    self.config.notifications = on;
+    self.appearance_pending.notifications = Some(on);
+    self.schedule_appearance_write(Duration::ZERO, cx);
+    cx.notify();
+  }
+
   /// Gives actions new keys: they work at once, and are saved right away. `changes` comes from
   /// `Keymap::changes_for`, so an action that lost its key to another is saved without one.
   pub(super) fn set_keys(&mut self, changes: Vec<(Action, KeySetting)>, cx: &mut Context<Self>) {

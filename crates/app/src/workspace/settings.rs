@@ -47,15 +47,17 @@ pub(super) enum Section {
   Appearance,
   Font,
   Keyboard,
+  Notifications,
   Updates,
 }
 
 impl Section {
   /// Every section, in the order the window lists them.
-  const ALL: [Section; 4] = [
+  const ALL: [Section; 5] = [
     Section::Appearance,
     Section::Font,
     Section::Keyboard,
+    Section::Notifications,
     Section::Updates,
   ];
 
@@ -64,6 +66,7 @@ impl Section {
       Section::Appearance => ui::icons::ICON_APPEARANCE,
       Section::Font => ui::icons::ICON_FONT,
       Section::Keyboard => ui::icons::ICON_KEYBOARD,
+      Section::Notifications => ui::icons::ICON_NOTIFICATIONS,
       Section::Updates => ui::icons::ICON_UPDATES,
     }
   }
@@ -73,6 +76,7 @@ impl Section {
       Section::Appearance => "Appearance",
       Section::Font => "Font",
       Section::Keyboard => "Keyboard",
+      Section::Notifications => "Notifications",
       Section::Updates => "Updates",
     }
   }
@@ -197,6 +201,9 @@ pub(super) struct Handles {
   pub(super) opacity: FocusHandle,
   pub(super) blur: FocusHandle,
   pub(super) graph_view: FocusHandle,
+  pub(super) notify_needs_you: FocusHandle,
+  pub(super) notify_done: FocusHandle,
+  pub(super) notify_sound: FocusHandle,
   /// The link to Visr's releases.
   pub(super) releases: FocusHandle,
   /// The Updates section's button, whose label follows the update's state.
@@ -226,6 +233,9 @@ impl Handles {
       opacity: tab_stop(cx),
       blur: tab_stop(cx),
       graph_view: tab_stop(cx),
+      notify_needs_you: tab_stop(cx),
+      notify_done: tab_stop(cx),
+      notify_sound: tab_stop(cx),
       releases: tab_stop(cx),
       update: tab_stop(cx),
       copy: tab_stop(cx),
@@ -763,6 +773,7 @@ impl Settings {
       }
       Section::Font => config.font != self.default_font || config.ui_font.is_some(),
       Section::Keyboard => !key_resets(&config.keys, &self.default_keys).is_empty(),
+      Section::Notifications => config.notifications != config::Notifications::default(),
       Section::Updates => false,
     }
   }
@@ -778,6 +789,7 @@ impl Settings {
       }
       Section::Font => "The terminal and interface fonts will go back to their defaults.",
       Section::Keyboard => "Every shortcut you changed will go back to its default.",
+      Section::Notifications => "Both notifications will be turned on, with the Chime sound.",
       Section::Updates => return,
     };
     let answer = window.prompt(
@@ -819,6 +831,9 @@ impl Settings {
           let changes = key_resets(&workspace.config.keys, defaults);
           workspace.set_keys(changes, cx);
         });
+      }
+      Section::Notifications => {
+        self.set_notifications(config::Notifications::default(), cx);
       }
       Section::Updates => {}
     }
@@ -896,6 +911,9 @@ impl Render for Settings {
       (Section::Appearance, Ok(workspace)) => self.render_appearance(workspace, colors, window, cx),
       (Section::Font, Ok(workspace)) => self.render_font(workspace, colors, window, cx),
       (Section::Keyboard, Ok(workspace)) => self.render_keys(workspace, colors, window, cx),
+      (Section::Notifications, Ok(workspace)) => {
+        self.render_notifications(workspace, colors, window, cx)
+      }
       (Section::Updates, Ok(_)) => self.render_updates(colors, window, cx),
       // The main window is closing, and this one with it.
       (_, Err(_)) => Vec::new(),

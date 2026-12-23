@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Visr tells you when a session needs you or is done, with a card in the window or a system notification when you are in another app; click it to open that session
+- Open the latest notification with Cmd+J / Ctrl+Shift+J
+- Pick the sound of a notification, or none, in Settings → Notifications
+- Choose what Visr tells you about in Settings → Notifications or a `[notifications]` table in `config.toml`
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
