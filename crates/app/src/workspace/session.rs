@@ -1,6 +1,7 @@
 //! Talking to the core: the connection's notices, saving the layout, and starting and ending
 //! terminals.
 
+use super::models::SESSION_WRITE_DELAY;
 use super::*;
 
 impl Workspace {
@@ -137,7 +138,7 @@ impl Workspace {
         };
         let state_before = state(&self.terminals);
         self.terminals.apply(&event);
-        // An agent has just written its session when it starts or ends a turn.
+        // An agent writes its session when it starts or ends a turn.
         let of_model = match event.change {
           Change::Status { .. } => state(&self.terminals) != state_before,
           Change::Created(_)
@@ -147,7 +148,7 @@ impl Workspace {
           _ => false,
         };
         if of_model {
-          self.look_at_model(&event.terminal, cx);
+          self.look_at_model(&event.terminal, SESSION_WRITE_DELAY, cx);
         }
         // What the panel shows follows the active terminal's folder, which changes with its
         // foreground program and status.
