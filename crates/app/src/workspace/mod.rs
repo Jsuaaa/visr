@@ -285,10 +285,10 @@ pub(crate) struct Workspace {
   graph_moved: HashMap<String, Point<Pixels>>,
   /// How wide the person dragged graph cards, by address, kept as long as `graph_moved`.
   graph_widths: HashMap<String, f32>,
-  /// The model each agent was last seen using, by its terminal's address.
-  models: HashMap<String, String>,
-  /// The looks at the agents' models under way, by address; a newer one replaces it.
-  model_looks: HashMap<String, Task<()>>,
+  /// Each terminal's model and the identity that produced it.
+  model_looks: HashMap<String, models::ModelLook>,
+  /// Changes when a graph label gains, loses or changes its model.
+  model_revision: u64,
   /// Where each pane and the area they share were laid out, for a zoom to grow from.
   pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
   panes_area: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -482,8 +482,8 @@ impl Workspace {
       graph: None,
       graph_moved: HashMap::new(),
       graph_widths: HashMap::new(),
-      models: HashMap::new(),
       model_looks: HashMap::new(),
+      model_revision: 0,
       pane_bounds: Rc::default(),
       panes_area: Rc::default(),
       focus_handle: cx.focus_handle(),

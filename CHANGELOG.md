@@ -16,8 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Start a terminal in a sidebar folder with its + button
 - Open or close the graph with Cmd+G / Ctrl+Shift+G
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
-- Graph cards show the logo of the model each agent uses, read from the sessions of Claude Code,
-  Codex, OpenCode and pi, and its status as an icon that turns while it works
+- Graph cards show a model when it can be identified, and a status icon that turns while the
+  agent works
 - Turn the graph off in Settings → Appearance or with `graph_view = false` in `config.toml`, which
   lists subagents in the sidebar again
 - Zoom the graph with a pinch, Cmd+scroll / Ctrl+scroll, the + and - keys or its buttons, and fit

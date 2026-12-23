@@ -47,6 +47,8 @@ pub(super) struct GraphView {
   pub(super) fade: Tween,
   /// How wide cards are drawn unless the person resized them: wide enough for the longest name.
   card_width: f32,
+  /// Which model labels the automatic width was fitted to.
+  model_revision: u64,
   camera: Camera,
   /// Whether the camera follows the graph as it grows, until the person moves it.
   follows: bool,
@@ -166,6 +168,7 @@ impl Workspace {
       shown,
       selected,
       card_width,
+      model_revision: self.model_revision,
       open: true,
       fade,
       camera: Camera::default(),
@@ -180,6 +183,7 @@ impl Workspace {
   /// Follows the setting that turns the graph on or off: an open graph closes with it, and the
   /// subagents move between the sidebar and the graph.
   pub(super) fn graph_view_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.look_at_models(cx);
     if !self.config.graph_view {
       self.close_graph();
     }
@@ -219,6 +223,7 @@ impl Workspace {
       return;
     };
     view.card_width = card_width;
+    view.model_revision = self.model_revision;
     let wanted = view
       .selected
       .as_deref()
@@ -228,6 +233,28 @@ impl Workspace {
     *graph = fresh;
     if view.follows {
       self.fit_graph();
+    }
+  }
+
+  /// Measure changed model labels with the window's text system, without redoing graph topology.
+  fn refresh_graph_card_width(&mut self, items: &[SidebarItem], window: &Window, cx: &App) {
+    let Some(view) = self
+      .graph
+      .as_ref()
+      .filter(|view| view.open && view.model_revision != self.model_revision)
+    else {
+      return;
+    };
+    let width = view.shown.as_ref().map_or(NODE_WIDTH, |(_, graph)| {
+      self.fitted_card_width(graph, items, window, cx)
+    });
+    if let Some(view) = self.graph.as_mut() {
+      let refit = view.follows && view.card_width != width;
+      view.model_revision = self.model_revision;
+      view.card_width = width;
+      if refit {
+        self.fit_graph();
+      }
     }
   }
 
@@ -428,8 +455,9 @@ impl Workspace {
       .map(|address| {
         let name = self.card_name(graph, items, address);
         let name = text_width(name, NODE_NAME_SIZE, NODE_NAME_WEIGHT);
-        let model = self.models.get(address).cloned().unwrap_or_default();
-        name.max(text_width(model, TEXT_XS, style.font_weight))
+        self.agent_model(address).map_or(name, |model| {
+          name.max(text_width(model.to_owned(), TEXT_XS, style.font_weight))
+        })
       })
       .fold(0.0, f32::max);
     // Rounded up, or a width between two pixels cuts the last letter.
@@ -515,11 +543,13 @@ impl Workspace {
   }
 
   pub(super) fn render_graph(
-    &self,
+    &mut self,
     items: &[SidebarItem],
     now: Instant,
+    window: &Window,
     cx: &mut Context<Self>,
   ) -> Option<AnyElement> {
+    self.refresh_graph_card_width(items, window, cx);
     let view = self.graph.as_ref()?;
     let colors = Colors::active(cx);
     let open = view.open;

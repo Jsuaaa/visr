@@ -1,8 +1,8 @@
 //! Talking to the core: the connection's notices, saving the layout, and starting and ending
 //! terminals.
 
-use super::models::SESSION_WRITE_DELAY;
 use super::*;
+use crate::agents::Agent;
 
 impl Workspace {
   /// A new connection after the old one dropped: fresh state, and every pane attaches again.
@@ -22,8 +22,8 @@ impl Workspace {
       self.layout.stop_showing(&address);
     }
     self.remove_clean_exits();
+    self.reset_model_looks(cx);
     self.changed(window, cx);
-    self.look_at_models(cx);
   }
 
   pub(super) fn remove_clean_exits(&self) {
@@ -132,23 +132,34 @@ impl Workspace {
           Change::Finished { .. } => finished = true,
           _ => {}
         }
-        let state = |terminals: &Terminals| {
-          let status = terminals.get(&event.terminal)?.status.as_ref()?;
-          Some(status.state)
+        let model_status = |terminals: &Terminals| {
+          let terminal = terminals.get(&event.terminal);
+          (
+            terminal.and_then(Agent::of),
+            terminal.and_then(|terminal| terminal.status.as_ref().map(|status| status.state)),
+          )
         };
-        let state_before = state(&self.terminals);
+        let before_status = model_status(&self.terminals);
         self.terminals.apply(&event);
-        // An agent writes its session when it starts or ends a turn.
-        let of_model = match event.change {
-          Change::Status { .. } => state(&self.terminals) != state_before,
-          Change::Created(_)
-          | Change::Foreground(_)
-          | Change::Finished { .. }
-          | Change::Removed => true,
-          _ => false,
-        };
-        if of_model {
-          self.look_at_model(&event.terminal, SESSION_WRITE_DELAY, cx);
+        match event.change {
+          Change::Restarted => self.forget_model(&event.terminal),
+          Change::Created(_) => {
+            self.forget_model(&event.terminal);
+            self.sync_model_looks(Some(&event.terminal), cx);
+          }
+          Change::Foreground(_) | Change::Finished { .. } | Change::Removed => {
+            self.sync_model_looks(Some(&event.terminal), cx);
+          }
+          Change::Status { .. } => {
+            let after_status = model_status(&self.terminals);
+            if before_status.0 != after_status.0 {
+              self.sync_model_looks(Some(&event.terminal), cx);
+            } else if before_status.1 != after_status.1 {
+              // An agent writes its session when it starts or ends a turn.
+              self.look_at_model(&event.terminal, cx);
+            }
+          }
+          _ => {}
         }
         // What the panel shows follows the active terminal's folder, which changes with its
         // foreground program and status.
@@ -168,6 +179,7 @@ impl Workspace {
       Notice::Missed(params) => {
         if let Some(snapshot) = missed_snapshot(params) {
           self.terminals.reset(snapshot);
+          self.reset_model_looks(cx);
         }
       }
       Notice::Heartbeat | Notice::Other { .. } => {}

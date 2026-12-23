@@ -1,25 +1,20 @@
 //! Which coding agent runs in a terminal, and which model it uses. The core doesn't say the model,
 //! so it is read from where each agent keeps its own sessions, else from the agent's command line.
 
-use std::fs::File;
+use std::fs::{File, ReadDir, symlink_metadata};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use hc_proto::types::Terminal;
+use hc_proto::types::{Terminal, TerminalState};
 use serde_json::Value;
 use ui::logos::Logo;
 
 /// How much of the end of a session is read. Long tool results sit between two mentions of the
 /// model, so it is more than a few lines.
 const TAIL: u64 = 2 * 1024 * 1024;
-/// How recently a session has to be written to be the one of an agent that just changed status,
-/// when several run in its folder.
-const JUST_WRITTEN: Duration = Duration::from_secs(5);
-/// The latest OpenCode sessions, to look through for the terminal's folder.
-const OPENCODE_QUERY: &str = "SELECT directory, model FROM session WHERE parent_id IS NULL \
-                              ORDER BY time_updated DESC LIMIT 50";
+/// PID records and session headers are small and must fit in this limit to be parsed.
+const SESSION_METADATA_LIMIT: u64 = 16 * 1024;
 
 /// A coding agent Visr knows by its logo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,20 +61,21 @@ impl Agent {
     let foreground = terminal.foreground.as_ref();
     let program = foreground.map(|foreground| foreground.name.as_str());
     let command = foreground.map_or(terminal.argv.as_slice(), |foreground| &foreground.argv);
-    // What a command is given may be a file of that name, but a script comes after its interpreter.
-    let is_script = command
-      .first()
-      .is_some_and(|first| INTERPRETERS.contains(&command_name(first)));
     app
       .into_iter()
       .chain(program)
-      .chain(
-        command
-          .iter()
-          .take(1 + usize::from(is_script))
-          .map(String::as_str),
-      )
       .find_map(Self::named)
+      .or_else(|| Self::from_command(command))
+  }
+
+  /// A script may be named after its interpreter, but other arguments do not identify an agent.
+  fn from_command(command: &[String]) -> Option<Self> {
+    let program = command.first()?;
+    Self::named(program).or_else(|| {
+      INTERPRETERS
+        .contains(&command_name(program))
+        .then(|| Self::named(command.get(1)?))?
+    })
   }
 
   fn named(command: &str) -> Option<Self> {
@@ -141,159 +137,222 @@ pub(crate) fn model_logo(model: &str) -> Option<Logo> {
 
 /// What is needed to find an agent's model, taken from its terminal so it can be read off the UI
 /// thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Probe {
   agent: Agent,
   pid: Option<u32>,
   cwd: PathBuf,
-  /// The command lines of what runs in the terminal and of what it started with.
-  commands: Vec<Vec<String>>,
-  /// Another terminal runs the same agent in the same folder, so the latest session there may be
-  /// that one's.
+  command: Vec<String>,
+  pi_custom_storage: bool,
+  /// Only agents without process-to-session records need this check.
   shares_folder: bool,
+}
+
+/// The observed label and, when available, the transcript verified by a process record.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Model {
+  name: Option<String>,
+  session: Option<PathBuf>,
+}
+
+impl Model {
+  pub(crate) fn name(&self) -> Option<&str> {
+    self.name.as_deref()
+  }
 }
 
 impl Probe {
   /// The probe for the agent in `terminal`, if there is one, among all the terminals of the core.
   pub(crate) fn of(terminal: &Terminal, all: &[Terminal]) -> Option<Self> {
+    if terminal.state != TerminalState::Live {
+      return None;
+    }
     let agent = Agent::of(terminal)?;
     let cwd = cwd_of(terminal);
-    let shares_folder = all.iter().any(|other| {
-      other.address != terminal.address && cwd_of(other) == cwd && Agent::of(other) == Some(agent)
-    });
+    let shares_folder = matches!(agent, Agent::Codex | Agent::Pi)
+      && all.iter().any(|other| {
+        other.address != terminal.address
+          && other.state == TerminalState::Live
+          && cwd_of(other) == cwd
+          && Agent::of(other) == Some(agent)
+      });
     let foreground = terminal.foreground.as_ref();
+    let command = match foreground {
+      Some(foreground)
+        if !foreground.argv.is_empty() || Agent::from_command(&terminal.argv) != Some(agent) =>
+      {
+        &foreground.argv
+      }
+      _ => &terminal.argv,
+    };
+    let pi_custom_storage = agent == Agent::Pi
+      && command.iter().chain(&terminal.argv).any(|argument| {
+        let name = argument
+          .split_once('=')
+          .map_or(argument.as_str(), |(name, _)| name);
+        matches!(name, "--session" | "--session-dir" | "--no-session")
+      });
     Some(Self {
       agent,
       pid: foreground.map(|foreground| foreground.pid),
       cwd: PathBuf::from(cwd),
-      commands: foreground
-        .map(|foreground| foreground.argv.clone())
-        .into_iter()
-        .chain([terminal.argv.clone()])
-        .collect(),
+      command: command.clone(),
+      pi_custom_storage,
       shares_folder,
     })
   }
 
-  /// The model the agent uses now, without its provider. It reads files and may run the agent's own
-  /// command, so never on the UI thread.
-  pub(crate) fn model(&self) -> Option<String> {
-    let home = std::env::home_dir()?;
-    let folder = |variable: &str, default: &str| {
-      std::env::var_os(variable).map_or_else(|| home.join(default), PathBuf::from)
+  /// A peer's transcript stays on disk after that peer exits. Keep folder attribution
+  /// ambiguous while the same process is still in the same folder.
+  pub(crate) fn keep_folder_ambiguity(&mut self, previous: &Self) {
+    self.shares_folder |= previous.shares_folder
+      && self.agent == previous.agent
+      && self.pid == previous.pid
+      && self.cwd == previous.cwd;
+  }
+
+  /// The model without its provider. Session files must be read off the UI thread.
+  pub(crate) fn model(&self, previous: &Model) -> Model {
+    let session = if self.agent == Agent::Claude {
+      agent_dir("CLAUDE_CONFIG_DIR", ".claude").and_then(|dir| self.claude_session(&dir))
+    } else {
+      None
     };
     let from_session = match self.agent {
-      Agent::Claude => self.claude_model(&folder("CLAUDE_CONFIG_DIR", ".claude")),
-      Agent::Codex => self.codex_model(&folder("CODEX_HOME", ".codex")),
-      Agent::Pi => self.pi_model(&folder("PI_CODING_AGENT_DIR", ".pi/agent")),
-      Agent::OpenCode => self.opencode_model(),
-      Agent::Copilot | Agent::Cursor | Agent::Gemini => None,
+      Agent::Claude => session
+        .as_deref()
+        .and_then(open_session_file)
+        .and_then(|file| last_in(file, claude_line)),
+      Agent::Codex => agent_dir("CODEX_HOME", ".codex").and_then(|dir| self.codex_model(&dir)),
+      Agent::Pi => {
+        agent_dir("PI_CODING_AGENT_DIR", ".pi/agent").and_then(|dir| self.pi_model(&dir))
+      }
+      Agent::OpenCode | Agent::Copilot | Agent::Cursor | Agent::Gemini => None,
     };
-    from_session
-      .or_else(|| self.flag(&["--model", "-m"]).map(str::to_string))
-      .map(|model| short_name(&model).to_string())
-      .filter(|model| !model.is_empty())
+    let name = model_name(from_session.as_deref())
+      .or_else(|| retained_model(session.as_deref(), previous))
+      .or_else(|| model_name(self.flag(&["--model", "-m"])));
+    Model { name, session }
   }
 
   /// The value of the first of `names` on a command line, as `--model x` or `--model=x`.
   fn flag(&self, names: &[&str]) -> Option<&str> {
-    self.commands.iter().find_map(|command| {
-      command.iter().enumerate().find_map(|(index, argument)| {
+    self
+      .command
+      .iter()
+      .enumerate()
+      .find_map(|(index, argument)| {
         if names.contains(&argument.as_str()) {
-          return command.get(index + 1).map(String::as_str);
+          return self
+            .command
+            .get(index + 1)
+            .map(String::as_str)
+            .filter(|value| !value.starts_with('-'));
         }
         let (name, value) = argument.split_once('=')?;
         names.contains(&name).then_some(value)
       })
-    })
   }
 
-  /// Claude Code notes the session of each of its processes, and the model of each answer in the
-  /// session.
-  fn claude_model(&self, config: &Path) -> Option<String> {
-    let running = config.join("sessions").join(format!("{}.json", self.pid?));
-    let running: Value = serde_json::from_slice(&std::fs::read(running).ok()?).ok()?;
+  /// Claude Code records which session belongs to each of its processes.
+  fn claude_session(&self, config: &Path) -> Option<PathBuf> {
+    let sessions = config.join("sessions");
+    let projects = config.join("projects");
+    if !is_session_dir(&sessions) || !is_session_dir(&projects) {
+      return None;
+    }
+    let running = sessions.join(format!("{}.json", self.pid?));
+    let mut record = Vec::new();
+    open_session_file(&running)?
+      .take(SESSION_METADATA_LIMIT + 1)
+      .read_to_end(&mut record)
+      .ok()?;
+    if record.len() as u64 > SESSION_METADATA_LIMIT {
+      return None;
+    }
+    let running: Value = serde_json::from_slice(&record).ok()?;
     let session = running["sessionId"].as_str()?;
-    let folder: String = running["cwd"]
-      .as_str()?
+    if session.is_empty()
+      || !session
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+      return None;
+    }
+    let cwd = running["cwd"].as_str()?;
+    // A surviving PID record can belong to another process after the PID was reused.
+    if !self.cwd.as_os_str().is_empty() && Path::new(cwd) != self.cwd {
+      return None;
+    }
+    let folder: String = cwd
       .chars()
       .map(|letter| match letter {
         'a'..='z' | 'A'..='Z' | '0'..='9' => letter,
         _ => '-',
       })
       .collect();
-    let path = config
-      .join("projects")
-      .join(folder)
-      .join(format!("{session}.jsonl"));
-    last_in(&path, claude_line)
+    if folder.is_empty() {
+      return None;
+    }
+    let project = projects.join(folder);
+    if !is_session_dir(&project) {
+      return None;
+    }
+    Some(project.join(format!("{session}.jsonl")))
   }
 
   /// Codex writes the model at the start of each turn. Its sessions are filed by day, so the folder
   /// is in each one's first line.
   fn codex_model(&self, config: &Path) -> Option<String> {
+    if self.shares_folder || self.cwd.as_os_str().is_empty() {
+      return None;
+    }
     let mut sessions = Vec::new();
     sessions_under(&config.join("sessions"), &mut sessions);
     sessions.sort_unstable_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    let (modified, path) = sessions
+    let (_, path) = sessions
       .into_iter()
       .take(50)
       .find(|(_, path)| codex_folder(path).is_some_and(|folder| folder == self.cwd))?;
-    self
-      .can_trust(modified)
-      .then(|| last_in(&path, codex_line))?
+    last_in(open_session_file(&path)?, codex_line)
   }
 
   /// Pi keeps a folder of sessions for each folder it runs in, and notes the model when it changes
   /// and in each answer.
   fn pi_model(&self, config: &Path) -> Option<String> {
-    if let Some(session) = self.flag(&["--session"]) {
-      return last_in(Path::new(session), pi_line);
+    // A session argument may be an arbitrary file. Don't follow it or guess another session.
+    if self.pi_custom_storage || self.shares_folder || self.cwd.as_os_str().is_empty() {
+      return None;
     }
-    let cwd = self.cwd.to_string_lossy();
+    let cwd = self.cwd.to_str()?;
     let folder = cwd
       .trim_start_matches(['/', '\\'])
       .replace(['/', '\\', ':'], "-");
-    let folder = config.join("sessions").join(format!("--{folder}--"));
-    let (modified, path) = std::fs::read_dir(folder)
-      .ok()?
-      .filter_map(|entry| session_file(&entry.ok()?.path()))
-      .max_by_key(|(modified, _)| *modified)?;
-    self.can_trust(modified).then(|| last_in(&path, pi_line))?
-  }
-
-  /// OpenCode keeps its sessions in a database, which its own command reads.
-  fn opencode_model(&self) -> Option<String> {
-    if self.shares_folder {
+    let sessions = config.join("sessions");
+    if !is_session_dir(&sessions) {
       return None;
     }
-    let home = std::env::home_dir()?;
-    // An app opened from the desktop may not have the shell's PATH.
-    let output = [
-      PathBuf::from("opencode"),
-      home.join(".opencode/bin/opencode"),
-      PathBuf::from("/opt/homebrew/bin/opencode"),
-      PathBuf::from("/usr/local/bin/opencode"),
-    ]
-    .into_iter()
-    .find_map(|program| {
-      let mut command = Command::new(program);
-      crate::editors::no_console(&mut command);
-      command.args(["db", "--format", "json", OPENCODE_QUERY]);
-      command.output().ok()
-    })?;
-    let sessions: Vec<Value> = serde_json::from_slice(&output.stdout).ok()?;
-    let session = sessions
-      .iter()
-      .find(|session| session["directory"].as_str().map(Path::new) == Some(&self.cwd))?;
-    opencode_session(session)
+    let folder = sessions.join(format!("--{folder}--"));
+    let (_, path) = session_entries(&folder)?
+      .filter_map(|entry| session_file(&entry.ok()?.path()))
+      .max_by_key(|(modified, _)| *modified)?;
+    let file = open_session_file(&path)?;
+    let header = session_header(&file)?;
+    // Pi escapes folder names, so two different working directories can map to the same folder.
+    if header["type"] != "session" || Path::new(header["cwd"].as_str()?) != self.cwd {
+      return None;
+    }
+    last_in(file, pi_line)
   }
+}
 
-  /// Whether the latest session of the folder, written at `modified`, is this terminal's.
-  fn can_trust(&self, modified: SystemTime) -> bool {
-    let just_written = || modified.elapsed().is_ok_and(|age| age < JUST_WRITTEN);
-    !self.shares_folder || just_written()
-  }
+/// A session root comes from Visr's own environment, never from the terminal's argv.
+fn agent_dir(variable: &str, default: &str) -> Option<PathBuf> {
+  let path = match std::env::var_os(variable) {
+    Some(path) => PathBuf::from(path),
+    None => std::env::home_dir()?.join(default),
+  };
+  path.is_absolute().then_some(path)
 }
 
 fn cwd_of(terminal: &Terminal) -> &str {
@@ -308,6 +367,21 @@ fn cwd_of(terminal: &Terminal) -> &str {
 fn short_name(model: &str) -> &str {
   let name = model.rsplit('/').next().unwrap_or(model);
   name.split([':', '[']).next().unwrap_or(name)
+}
+
+fn model_name(model: Option<&str>) -> Option<String> {
+  model
+    .map(short_name)
+    .filter(|name| !name.is_empty())
+    .map(str::to_string)
+}
+
+/// Don't carry a label over from a folder guess or from a different verified transcript.
+fn retained_model(session: Option<&Path>, previous: &Model) -> Option<String> {
+  if session.is_some() && session == previous.session.as_deref() {
+    return previous.name.clone();
+  }
+  None
 }
 
 fn claude_line(line: &Value) -> Option<&str> {
@@ -334,25 +408,14 @@ fn pi_line(line: &Value) -> Option<&str> {
   }
 }
 
-/// The model of a row of OpenCode's sessions, which is JSON inside the row.
-fn opencode_session(session: &Value) -> Option<String> {
-  let model = &session["model"];
-  let model = match model.as_str() {
-    Some(text) => &serde_json::from_str(text).ok()?,
-    None => model,
-  };
-  model["id"].as_str().map(str::to_string)
-}
-
 /// What `read` finds last in a session with one JSON value per line. Only the end is read.
-fn last_in(path: &Path, read: impl Fn(&Value) -> Option<&str>) -> Option<String> {
-  let mut file = File::open(path).ok()?;
+fn last_in(mut file: File, read: impl Fn(&Value) -> Option<&str>) -> Option<String> {
   let length = file.metadata().ok()?.len();
   file
     .seek(SeekFrom::Start(length.saturating_sub(TAIL)))
     .ok()?;
   let mut end = Vec::new();
-  file.read_to_end(&mut end).ok()?;
+  file.take(length.min(TAIL)).read_to_end(&mut end).ok()?;
   // The first line may be cut, and then it doesn't parse.
   end.rsplit(|byte| *byte == b'\n').find_map(|line| {
     let line: Value = serde_json::from_slice(line).ok()?;
@@ -360,20 +423,30 @@ fn last_in(path: &Path, read: impl Fn(&Value) -> Option<&str>) -> Option<String>
   })
 }
 
-/// The folder a Codex session was started in.
-fn codex_folder(path: &Path) -> Option<PathBuf> {
+/// The first record of an agent transcript, small enough to read without parsing its history.
+fn session_header(file: &File) -> Option<Value> {
   let mut first = String::new();
-  BufReader::new(File::open(path).ok()?)
-    .take(TAIL)
+  BufReader::new(file.take(SESSION_METADATA_LIMIT + 1))
     .read_line(&mut first)
     .ok()?;
-  let first: Value = serde_json::from_str(&first).ok()?;
-  first["payload"]["cwd"].as_str().map(PathBuf::from)
+  if first.len() as u64 > SESSION_METADATA_LIMIT {
+    return None;
+  }
+  serde_json::from_str(&first).ok()
+}
+
+/// The folder a Codex session was started in.
+fn codex_folder(path: &Path) -> Option<PathBuf> {
+  let header = session_header(&open_session_file(path)?)?;
+  if header["type"] != "session_meta" {
+    return None;
+  }
+  header["payload"]["cwd"].as_str().map(PathBuf::from)
 }
 
 /// Every session file under `folder`, with when it was last written.
 fn sessions_under(folder: &Path, found: &mut Vec<(SystemTime, PathBuf)>) {
-  let Ok(entries) = std::fs::read_dir(folder) else {
+  let Some(entries) = session_entries(folder) else {
     return;
   };
   for entry in entries.flatten() {
@@ -391,8 +464,31 @@ fn session_file(path: &Path) -> Option<(SystemTime, PathBuf)> {
   if path.extension()? != "jsonl" {
     return None;
   }
-  let modified = path.metadata().ok()?.modified().ok()?;
-  Some((modified, path.to_path_buf()))
+  let metadata = symlink_metadata(path).ok()?;
+  if !metadata.is_file() {
+    return None;
+  }
+  Some((metadata.modified().ok()?, path.to_path_buf()))
+}
+
+fn session_entries(folder: &Path) -> Option<ReadDir> {
+  if !is_session_dir(folder) {
+    return None;
+  }
+  std::fs::read_dir(folder).ok()
+}
+
+fn is_session_dir(path: &Path) -> bool {
+  symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+/// Call only for paths inside Visr's configured agent directories.
+fn open_session_file(path: &Path) -> Option<File> {
+  if !symlink_metadata(path).ok()?.is_file() {
+    return None;
+  }
+  let file = File::open(path).ok()?;
+  file.metadata().ok()?.is_file().then_some(file)
 }
 
 #[cfg(test)]
@@ -521,11 +617,11 @@ mod tests {
     let config = Scratch::new("claude");
     config.write(
       "sessions/7.json",
-      &[json!({"sessionId": "s1", "cwd": "/my work"})],
+      &[json!({"sessionId": "s1", "cwd": "/work"})],
     );
     let answer = |model: &str, side: bool| json!({"type": "assistant", "isSidechain": side, "message": {"model": model}});
     config.write(
-      "projects/-my-work/s1.jsonl",
+      "projects/-work/s1.jsonl",
       &[
         answer("claude-sonnet-5-6", false),
         answer("claude-opus-5-6", false),
@@ -535,10 +631,27 @@ mod tests {
       ],
     );
     let model = probe(&terminal("t1", &["claude"], Some(("claude", &["claude"]))));
+    let session = model.claude_session(&config.0).expect("PID record matches");
+    let file = open_session_file(&session).expect("session file");
     assert_eq!(
-      model.claude_model(&config.0).as_deref(),
+      last_in(file, claude_line).as_deref(),
       Some("claude-opus-5-6")
     );
+  }
+
+  #[test]
+  fn claude_ignores_a_pid_record_from_a_different_folder() {
+    let config = Scratch::new("claude-stale-pid");
+    config.write(
+      "sessions/7.json",
+      &[json!({"sessionId": "s1", "cwd": "/other"})],
+    );
+    config.write(
+      "projects/-other/s1.jsonl",
+      &[json!({"type": "assistant", "message": {"model": "not-this-model"}})],
+    );
+    let model = probe(&terminal("t1", &["claude"], Some(("claude", &["claude"]))));
+    assert_eq!(model.claude_session(&config.0), None);
   }
 
   #[test]
@@ -569,6 +682,7 @@ mod tests {
     config.write(
       "sessions/--work--/s1.jsonl",
       &[
+        json!({"type": "session", "cwd": "/work"}),
         json!({"type": "model_change", "modelId": "gpt-6-luna"}),
         json!({"type": "message", "message": {"role": "assistant", "model": "gpt-6-luna"}}),
         json!({"type": "model_change", "modelId": "claude-opus-5-6"}),
@@ -583,26 +697,159 @@ mod tests {
   }
 
   #[test]
-  fn an_old_session_is_nobodys_when_two_agents_share_the_folder() {
-    let both = [
-      terminal("t1", &["pi"], None),
-      terminal("t2", &["pi"], None),
-      terminal("t3", &["codex"], None),
-    ];
-    let first = Probe::of(&both[0], &both).expect("pi runs in it");
-    assert!(first.shares_folder);
-    assert!(first.can_trust(SystemTime::now()));
-    assert!(!first.can_trust(SystemTime::now() - Duration::from_secs(60)));
-    let other = Probe::of(&both[2], &both).expect("codex runs in it");
-    assert!(!other.shares_folder);
+  fn pi_does_not_read_an_explicit_session_path_or_guess_a_session() {
+    let config = Scratch::new("pi-explicit");
+    let line = json!({"type": "model_change", "modelId": "not-this-model"});
+    config.write("external.jsonl", std::slice::from_ref(&line));
+    config.write(
+      "sessions/--work--/unrelated.jsonl",
+      &[json!({"type": "session", "cwd": "/work"}), line],
+    );
+    let explicit = config.0.join("external.jsonl");
+    let explicit = explicit.to_str().expect("UTF-8 temp path");
+    let argv = ["pi", "--session", explicit];
+    let model = probe(&terminal("t1", &argv, None));
+    assert_eq!(model.pi_model(&config.0), None);
+    assert_eq!(model.model(&Model::default()).name(), None);
+    let wrapper = probe(&terminal("t1", &argv, Some(("pi", &["pi"]))));
+    assert_eq!(wrapper.pi_model(&config.0), None);
+    let override_model = probe(&terminal(
+      "t1",
+      &["pi", "--session", explicit, "--model", "launch-model"],
+      None,
+    ));
+    assert_eq!(
+      override_model.model(&Model::default()).name(),
+      Some("launch-model")
+    );
   }
 
   #[test]
-  fn opencodes_model_is_json_inside_its_session() {
-    let text = json!({"directory": "/work", "model": "{\"id\":\"kimi-k3\",\"providerID\":\"x\"}"});
-    assert_eq!(opencode_session(&text).as_deref(), Some("kimi-k3"));
-    let value = json!({"model": {"id": "glm-5"}});
-    assert_eq!(opencode_session(&value).as_deref(), Some("glm-5"));
-    assert_eq!(opencode_session(&json!({"model": null})), None);
+  fn an_empty_foreground_command_keeps_the_same_agents_launch_model() {
+    let opencode = terminal(
+      "t1",
+      &["opencode", "--model", "launch-model"],
+      Some(("opencode", &[])),
+    );
+    assert_eq!(
+      probe(&opencode).model(&Model::default()).name(),
+      Some("launch-model")
+    );
+  }
+
+  #[test]
+  fn fresh_sessions_do_not_identify_which_agent_in_a_shared_folder_wrote_them() {
+    let config = Scratch::new("shared");
+    config.write(
+      "sessions/--work--/pi.jsonl",
+      &[
+        json!({"type": "session", "cwd": "/work"}),
+        json!({"type": "model_change", "modelId": "pi-model"}),
+      ],
+    );
+    config.write(
+      "sessions/2026/12/22/rollout.jsonl",
+      &[
+        json!({"type": "session_meta", "payload": {"cwd": "/work"}}),
+        json!({"type": "turn_context", "payload": {"model": "codex-model"}}),
+      ],
+    );
+    let mut both = [
+      terminal("t1", &["pi"], None),
+      terminal("t2", &["pi"], None),
+      terminal("t3", &["codex"], None),
+      terminal("t4", &["codex"], None),
+    ];
+    let pi = Probe::of(&both[0], &both).expect("pi runs in it");
+    let codex = Probe::of(&both[2], &both).expect("codex runs in it");
+    assert_eq!(pi.pi_model(&config.0), None);
+    assert_eq!(codex.codex_model(&config.0), None);
+
+    both[1].state = TerminalState::Finished;
+    both[3].state = TerminalState::Finished;
+    let mut surviving_pi = Probe::of(&both[0], &both).expect("pi is still running");
+    let mut surviving_codex = Probe::of(&both[2], &both).expect("codex is still running");
+    surviving_pi.keep_folder_ambiguity(&pi);
+    surviving_codex.keep_folder_ambiguity(&codex);
+    assert_eq!(surviving_pi.pi_model(&config.0), None);
+    assert_eq!(surviving_codex.codex_model(&config.0), None);
+  }
+
+  #[test]
+  fn probe_identity_changes_with_process_session_or_folder_ownership() {
+    let launch = ["pi", "--session=one"];
+    let mut running = terminal("t1", &launch, Some(("pi", &launch)));
+    let original = probe(&running);
+    let foreground = running
+      .foreground
+      .as_mut()
+      .expect("pi is in the foreground");
+    foreground.pid += 1;
+    let restarted = probe(&running);
+    assert_ne!(original, restarted);
+    let foreground = running
+      .foreground
+      .as_mut()
+      .expect("pi is in the foreground");
+    foreground.argv[1] = "--session=two".into();
+    let resumed = probe(&running);
+    assert_ne!(restarted, resumed);
+    let mut peer = terminal("t2", &["pi"], None);
+    peer.state = TerminalState::Finished;
+    let terminals = [running.clone(), peer.clone()];
+    assert_eq!(Probe::of(&running, &terminals), Some(resumed.clone()));
+    peer.state = TerminalState::Live;
+    assert_ne!(Probe::of(&running, &[running.clone(), peer]), Some(resumed));
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn pi_ignores_symlinks_in_its_session_folder() {
+    let config = Scratch::new("pi-symlink");
+    config.write(
+      "external.jsonl",
+      &[
+        json!({"type": "session", "cwd": "/work"}),
+        json!({"type": "model_change", "modelId": "not-this-model"}),
+      ],
+    );
+    let folder = config.0.join("sessions/--work--");
+    std::fs::create_dir_all(&folder).expect("make session folder");
+    std::os::unix::fs::symlink(config.0.join("external.jsonl"), folder.join("link.jsonl"))
+      .expect("make session link");
+    let model = probe(&terminal("t1", &["pi"], None));
+    assert_eq!(model.pi_model(&config.0), None);
+  }
+
+  #[test]
+  fn only_the_same_verified_session_retains_its_latest_model() {
+    let first = PathBuf::from("first.jsonl");
+    let second = PathBuf::from("second.jsonl");
+    let previous = Model {
+      name: Some("claude-opus-5-6".into()),
+      session: Some(first.clone()),
+    };
+    assert_eq!(
+      retained_model(Some(&first), &previous).as_deref(),
+      Some("claude-opus-5-6")
+    );
+    assert_eq!(retained_model(Some(&second), &previous), None);
+    let guessed = Model {
+      session: None,
+      ..previous
+    };
+    assert_eq!(retained_model(None, &guessed), None);
+  }
+
+  #[test]
+  fn opencodes_model_comes_from_its_command_line() {
+    let model = probe(&terminal(
+      "t1",
+      &["opencode", "--model=provider/kimi-k3"],
+      None,
+    ));
+    assert_eq!(model.model(&Model::default()).name(), Some("kimi-k3"));
+    let implicit = probe(&terminal("t2", &["opencode"], None));
+    assert_eq!(implicit.model(&Model::default()).name(), None);
   }
 }

@@ -112,7 +112,7 @@ impl Workspace {
   ) -> gpui::Stateful<gpui::Div> {
     let colors = Colors::active(cx);
     let terminal = self.terminals.get(address);
-    let model = self.models.get(address).map(String::as_str);
+    let model = self.agent_model(address);
     let logo = if graph.folder_at(address).is_some() {
       ICON_FOLDER
     } else {

@@ -75,6 +75,9 @@ impl Render for Workspace {
       .is_some_and(|graph| !graph.open && graph.fade.done(now))
     {
       self.graph = None;
+      if !self.config.graph_view {
+        self.clear_model_looks();
+      }
     }
     let items = self.sidebar_items();
     self.track_motion(&items, now);
@@ -216,7 +219,7 @@ impl Render for Workspace {
           )
           .child(self.measure_area())
           .when(!covered, |area| area.children(self.render_zoom(now, cx)))
-          .children(self.render_graph(&items, now, cx)),
+          .children(self.render_graph(&items, now, window, cx)),
       )
       .children(reconnecting)
       .children(config_error)
