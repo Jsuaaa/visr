@@ -70,6 +70,12 @@ pub(crate) struct PaneFocused;
 /// The terminal printed something: the workspace may look again at the folder it is in.
 pub(crate) struct Output;
 
+/// Files were dropped on the terminal: the workspace tells the person which ones weren't typed.
+pub(crate) struct FilesDropped {
+  /// The names of the files left out, none when all were typed.
+  pub(crate) left_out: Vec<String>,
+}
+
 /// One terminal drawn in a pane: its screen, input, selection and the stream to the core.
 pub(crate) struct TerminalView {
   attachment: Arc<Attachment>,
@@ -261,10 +267,13 @@ impl TerminalView {
   fn on_drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
     self.focus_handle.focus(window, cx);
     cx.emit(PaneFocused);
-    let paths = input::dropped_paths(files.paths());
-    if !paths.is_empty() {
-      self.paste_text(&paths, cx);
+    let dropped = input::dropped_paths(files.paths());
+    if !dropped.text.is_empty() {
+      self.paste_text(&dropped.text, cx);
     }
+    cx.emit(FilesDropped {
+      left_out: dropped.left_out,
+    });
   }
 
   pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -734,3 +743,4 @@ impl Drop for TerminalView {
 
 impl EventEmitter<PaneFocused> for TerminalView {}
 impl EventEmitter<Output> for TerminalView {}
+impl EventEmitter<FilesDropped> for TerminalView {}

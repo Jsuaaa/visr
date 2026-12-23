@@ -97,10 +97,12 @@ use crate::editors::{self, Editor};
 use crate::input;
 use crate::notice;
 use crate::system_appearance;
-use crate::terminal_view::{Output, PaneFocused, TerminalColors, TerminalView, hsla};
+use crate::terminal_view::{FilesDropped, Output, PaneFocused, TerminalColors, TerminalView, hsla};
 use crate::wallpaper;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+/// How long the message about dropped files that weren't typed stays.
+const DROP_NOTICE_TIME: Duration = Duration::from_secs(8);
 
 /// The config file's modification time when last looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +177,7 @@ struct ClosingPane {
 /// The view of one terminal in the layout.
 struct Pane {
   view: Entity<TerminalView>,
+  _dropped: Subscription,
   _focused: Subscription,
   _output: Subscription,
 }
@@ -217,6 +220,10 @@ pub(crate) struct Workspace {
   /// Why the Appearance settings couldn't save, as a full sentence; cleared by the next save that
   /// works.
   appearance_notice: Option<SharedString>,
+  /// Which files of the last drop weren't typed, as full sentences.
+  drop_notice: Option<SharedString>,
+  /// Takes `drop_notice` away after a while; a newer drop replaces it.
+  _drop_notice_timer: Option<Task<()>>,
   /// Waits for the changes to stop, then writes them.
   _appearance_debounce: Option<Task<()>>,
   /// The write under way. It is never replaced while it runs, or a change would be lost.
@@ -440,6 +447,8 @@ impl Workspace {
       custom_colors: HashMap::new(),
       appearance_pending: Pending::default(),
       appearance_notice: None,
+      drop_notice: None,
+      _drop_notice_timer: None,
       _appearance_debounce: None,
       _appearance_write: None,
       appearance_saving: Pending::default(),

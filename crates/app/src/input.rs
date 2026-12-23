@@ -96,18 +96,64 @@ fn is_composed(keystroke: &Keystroke, platform: Platform) -> bool {
   })
 }
 
-/// Files dropped on a terminal as text to type: their paths, ready for a shell, with spaces
-/// between them.
-pub(crate) fn dropped_paths(paths: &[PathBuf]) -> String {
+/// Files dropped on a terminal, as text to type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DroppedPaths {
+  /// The paths, ready for a shell, with a space after each so the next drop starts a new word.
+  pub(crate) text: String,
+  /// The names of the files whose paths can't be typed safely.
+  pub(crate) left_out: Vec<String>,
+}
+
+pub(crate) fn dropped_paths(paths: &[PathBuf]) -> DroppedPaths {
   dropped_paths_with(paths, Platform::CURRENT)
 }
 
-fn dropped_paths_with(paths: &[PathBuf], platform: Platform) -> String {
-  let quoted: Vec<String> = paths
-    .iter()
-    .filter_map(|path| quoted_path(path, platform))
-    .collect();
-  quoted.join(" ")
+fn dropped_paths_with(paths: &[PathBuf], platform: Platform) -> DroppedPaths {
+  let mut dropped = DroppedPaths {
+    text: String::new(),
+    left_out: Vec::new(),
+  };
+  for path in paths {
+    if let Some(quoted) = quoted_path(path, platform) {
+      dropped.text.push_str(&quoted);
+      dropped.text.push(' ');
+    } else {
+      let name = path.file_name().unwrap_or(path.as_os_str());
+      dropped
+        .left_out
+        .push(name.to_string_lossy().replace(char::is_control, " "));
+    }
+  }
+  dropped
+}
+
+/// What to tell the person about dropped files that weren't typed; `None` when all were.
+pub(crate) fn left_out_message(names: &[String]) -> Option<String> {
+  match names {
+    [] => None,
+    [name] => Some(format!(
+      "\"{name}\" was left out because a shell could misread its path. Rename it and drop it again."
+    )),
+    names => Some(format!(
+      "{} files were left out because a shell could misread their paths. Rename them and drop them \
+       again.",
+      names.len()
+    )),
+  }
+}
+
+/// Whether cmd would put a variable's value in the path, which it does even inside quotes. Other
+/// names between percent signs, as in `a%20b%20c.png`, stay as they are.
+fn names_a_variable(path: &str) -> bool {
+  let mut parts = path.split('%').skip(1).peekable();
+  while let Some(part) = parts.next() {
+    // The last part has no percent sign after it.
+    if parts.peek().is_some() && !part.is_empty() && std::env::var_os(part).is_some() {
+      return true;
+    }
+  }
+  false
 }
 
 /// A path as one word of a shell command. `None` when it can't be typed safely: a control
@@ -129,6 +175,7 @@ fn quoted_path(path: &Path, platform: Platform) -> Option<String> {
       }
       quoted
     }
+    Platform::Windows if names_a_variable(path) => return None,
     // PowerShell expands these inside double quotes, and takes curly quotes for straight ones.
     // Only single quotes keep them as they are, and cmd doesn't know those: there, what follows
     // an & would run.
@@ -268,40 +315,57 @@ mod tests {
   fn dropped_files_are_typed_as_quoted_paths() {
     let typed = |paths: &[&str], platform| {
       let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-      dropped_paths_with(&paths, platform)
+      dropped_paths_with(&paths, platform).text
     };
     assert_eq!(
       typed(
         &["/a/Captura de pantalla (1).png", "/b/ñ.png"],
         Platform::MacOs
       ),
-      r"/a/Captura\ de\ pantalla\ \(1\).png /b/ñ.png"
+      r"/a/Captura\ de\ pantalla\ \(1\).png /b/ñ.png "
     );
     assert_eq!(
       typed(&["/a/$(x)'.png"], Platform::MacOs),
-      r"/a/\$\(x\)\'.png"
+      r"/a/\$\(x\)\'.png "
     );
     assert_eq!(
       typed(&[r"C:\a\b.png", r"C:\a b\c.png"], Platform::Windows),
-      r#"C:\a\b.png "C:\a b\c.png""#
+      r#"C:\a\b.png "C:\a b\c.png" "#
     );
     assert_eq!(
       typed(&[r"C:\$(x)'s.png"], Platform::Windows),
-      r"'C:\$(x)''s.png'"
+      r"'C:\$(x)''s.png' "
     );
     assert_eq!(
       typed(&[r"C:\a&calc&.png"], Platform::Windows),
-      r#""C:\a&calc&.png""#
+      r#""C:\a&calc&.png" "#
     );
     // No quotes keep this one from running calc in both PowerShell and cmd.
     assert_eq!(
       typed(&[r"C:\a$&calc&.png", r"C:\b.png"], Platform::Windows),
-      r"C:\b.png"
+      r"C:\b.png "
+    );
+    // Quotes don't keep cmd from expanding a variable, but this one only looks like it has some.
+    assert_eq!(
+      typed(&[r"C:\%PATH%.png", r"C:\a%20b%20c.png"], Platform::Windows),
+      r#""C:\a%20b%20c.png" "#
     );
     // A line break would run what was typed before it.
     assert_eq!(
       typed(&["/a/b\nrm.png", "/c.png"], Platform::MacOs),
-      "/c.png"
+      "/c.png "
     );
+  }
+
+  #[test]
+  fn files_left_out_of_a_drop_are_named() {
+    let dropped = dropped_paths_with(
+      &[PathBuf::from("/a/b\nrm.png"), PathBuf::from("/c.png")],
+      Platform::MacOs,
+    );
+    assert_eq!(dropped.left_out, ["b rm.png"]);
+    let message = left_out_message(&dropped.left_out).expect("one was left out");
+    assert!(message.starts_with("\"b rm.png\" was left out"));
+    assert_eq!(left_out_message(&[]), None);
   }
 }

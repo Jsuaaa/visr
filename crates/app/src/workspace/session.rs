@@ -106,11 +106,30 @@ impl Workspace {
       workspace.note_focus(cx);
       cx.notify();
     });
+    let dropped = cx.subscribe(&view, |workspace, _, dropped: &FilesDropped, cx| {
+      workspace.note_dropped(&dropped.left_out, cx);
+    });
     Some(Pane {
       view,
+      _dropped: dropped,
       _focused: focused,
       _output: output,
     })
+  }
+
+  /// Shows which dropped files weren't typed, for a while. A drop with none clears the last one's.
+  fn note_dropped(&mut self, left_out: &[String], cx: &mut Context<Self>) {
+    self.drop_notice = crate::input::left_out_message(left_out).map(Into::into);
+    self._drop_notice_timer = self.drop_notice.is_some().then(|| {
+      cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(DROP_NOTICE_TIME).await;
+        let _ = this.update(cx, |workspace, cx| {
+          workspace.drop_notice = None;
+          cx.notify();
+        });
+      })
+    });
+    cx.notify();
   }
 
   pub(super) fn on_notice(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {

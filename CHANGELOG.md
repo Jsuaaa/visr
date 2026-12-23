@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are left out
 - Start a terminal in a sidebar folder with its + button
 - Make the text of the terminals bigger or smaller with Cmd and +, - or 0 on macOS, and Ctrl elsewhere; it lasts until Visr quits
-- Drop files on a terminal to type their paths
+- Drop files on a terminal to type their paths; Visr says when it leaves one out because its name isn't safe in a shell
 - Open or close the graph with Cmd+G / Ctrl+Shift+G
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
 - Graph cards show a model when it can be identified, and a status icon that turns while the
