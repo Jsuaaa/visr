@@ -4,23 +4,28 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use config::Config;
+use config::{Config, LoadedTheme};
 use gpui::{
-  AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, SharedString, Stateful, Window,
-  div, prelude::*, px,
+  AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, SharedString, Subscription,
+  Window, div, prelude::*, px,
 };
 use hc_client::Error;
 use hc_proto::PROTOCOL_GENERATION;
 use hc_proto::rpc::ErrorKind;
+use ui::button::{Button, ButtonVariant};
+use ui::card::log_box;
 use ui::colors::Colors;
 use ui::link::Link;
 use ui::motion::{self, Tween};
+use ui::text::title as heading;
+use ui::tokens::TEXT_BASE;
 
 use super::install::{self, Cancel, Event};
 use super::manifest::{self, MANUAL_URL, Manifest, Plan, Refusal};
 use crate::connection::Connection;
 use crate::startup::startup_message;
 use crate::workspace::Workspace;
+use crate::{install_theme, system_appearance};
 
 /// How much of the installer's output the window shows.
 const LOG_LINES: usize = 14;
@@ -103,6 +108,9 @@ pub(crate) struct Setup {
   /// The setup going out, before the app takes the window.
   leaving: Option<Tween>,
   _task: Option<gpui::Task<()>>,
+  /// Follows the system between dark and light with the theme of each.
+  _appearance: Subscription,
+  _theme_load: Option<gpui::Task<()>>,
 }
 
 fn no_build_message(os: &str, arch: &str) -> String {
@@ -244,6 +252,21 @@ impl Setup {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
+    let choice = launch.config.theme.clone();
+    let appearance = cx.observe_window_appearance(window, move |setup, window, cx| {
+      let system = system_appearance(window.appearance());
+      let choice = choice.clone();
+      setup._theme_load = Some(cx.spawn(async move |this, cx| {
+        let loaded = cx
+          .background_executor()
+          .spawn(async move { LoadedTheme::load(&choice, system, &config::themes_dir()) })
+          .await;
+        let _ = this.update(cx, |_, cx| {
+          install_theme(&loaded.theme, cx);
+          cx.notify();
+        });
+      }));
+    });
     let mut setup = Self {
       reason,
       state: State::Checking,
@@ -258,6 +281,8 @@ impl Setup {
       shown: None,
       leaving: None,
       _task: None,
+      _appearance: appearance,
+      _theme_load: None,
     };
     setup.check(window, cx);
     setup
@@ -462,24 +487,13 @@ impl Setup {
   }
 }
 
-fn button(id: &'static str, label: &str, primary: bool, colors: Colors) -> Stateful<gpui::Div> {
-  div()
-    .id(id)
-    .px_4()
-    .py_2()
-    .rounded_md()
-    .cursor_pointer()
-    .bg(if primary {
-      colors.button_primary
-    } else {
-      colors.surface_active
-    })
-    .hover(|button| button.opacity(0.85))
-    .child(label.to_string())
-}
-
 fn column() -> gpui::Div {
   div().flex().flex_col().gap_4()
+}
+
+/// A screen's buttons and links. They wrap, as a wide interface font can't fit them on one line.
+fn actions() -> gpui::Div {
+  div().flex().flex_wrap().items_center().gap_4()
 }
 
 impl Setup {
@@ -530,130 +544,116 @@ impl Render for Setup {
     }
     let colors = Colors::active(cx);
     let dim = colors.text_secondary;
-    let button = |id: &'static str, label: &str, primary: bool| button(id, label, primary, colors);
+    let primary =
+      |id: &'static str, label: &'static str| Button::new(id, label, ButtonVariant::Primary);
+    let secondary =
+      |id: &'static str, label: &'static str| Button::new(id, label, ButtonVariant::Secondary);
     let link = |id: &'static str, label: &str, url: String| Link::new(id, label.to_string(), url);
-    let heading = |text: &str| div().text_size(px(20.0)).child(text.to_string());
     let paragraph = |text: &str| div().text_color(dim).child(text.to_string());
     let manual = || link("manual", "Install it manually", MANUAL_URL.to_string());
     let log = |lines: &[String]| {
       let shown = &lines[lines.len().saturating_sub(LOG_LINES)..];
-      div()
-        .p_3()
-        .rounded_md()
-        .bg(colors.surface_sunken)
-        .text_size(px(12.0))
-        .text_color(dim)
-        .children(shown.iter().map(|line| div().child(line.clone())))
+      log_box(shown, colors)
     };
 
-    let content: AnyElement = match &self.state {
-      State::Checking => heading("Looking for herdr-core…").into_any_element(),
-      State::Ready(plan) => {
-        let (title, intro, action) = match self.reason {
-          Reason::Missing => (
-            "Visr needs herdr-core",
-            "herdr-core runs your terminals and keeps them alive when you close Visr. Visr can \
+    let content: AnyElement =
+      match &self.state {
+        State::Checking => heading("Looking for herdr-core…").into_any_element(),
+        State::Ready(plan) => {
+          let (title, intro, action) = match self.reason {
+            Reason::Missing => (
+              "Visr needs herdr-core",
+              "herdr-core runs your terminals and keeps them alive when you close Visr. Visr can \
              install it for you, with herdr-core's own installer.",
-            "Install herdr-core",
-          ),
-          Reason::OutOfDate => (
-            "herdr-core needs an update",
-            "The herdr-core on this machine speaks a different protocol than Visr. Visr can \
+              "Install herdr-core",
+            ),
+            Reason::OutOfDate => (
+              "herdr-core needs an update",
+              "The herdr-core on this machine speaks a different protocol than Visr. Visr can \
              update the one you have, with herdr-core's own installer. Your running terminals \
              keep running.",
-            "Update herdr-core",
-          ),
-        };
-        let releases = install::releases_url();
-        let script = install::script_url(&releases, cfg!(windows));
-        let plan = plan.clone();
-        column()
-          .child(heading(title))
-          .child(paragraph(intro))
-          .children(override_warning(&releases).map(|warning| {
-            div()
-              .text_size(px(13.0))
-              .text_color(colors.text_warning)
-              .child(warning)
-          }))
+              "Update herdr-core",
+            ),
+          };
+          let releases = install::releases_url();
+          let script = install::script_url(&releases, cfg!(windows));
+          let plan = plan.clone();
+          column()
+            .child(heading(title))
+            .child(paragraph(intro))
+            .children(override_warning(&releases).map(|warning| {
+              div()
+                .text_size(px(TEXT_BASE))
+                .text_color(colors.text_warning)
+                .child(warning)
+            }))
+            .child(
+              div().flex().flex_col().gap_1().children(
+                details(&plan, cfg!(windows), &releases)
+                  .into_iter()
+                  .map(|line| div().text_size(px(TEXT_BASE)).child(line)),
+              ),
+            )
+            .child(
+              actions()
+                .child(primary("install", action).on_click(
+                  cx.listener(move |setup, _, window, cx| setup.install(plan.clone(), window, cx)),
+                ))
+                .child(link("script", "View the installer", script))
+                .child(manual()),
+            )
+            .into_any_element()
+        }
+        State::Installing(plan) => {
+          let plan = plan.clone();
+          column()
+            .child(heading(format!("Installing herdr-core {}…", plan.version)))
+            .child(log(&self.log))
+            .child(div().flex().child(secondary("cancel", "Cancel").on_click(
+              cx.listener(move |setup, _, _, cx| setup.cancel_install(plan.clone(), cx)),
+            )))
+            .into_any_element()
+        }
+        State::Connecting => heading("Starting herdr-core…").into_any_element(),
+        State::Done => column()
+          .child(heading(done_title(self.reason, self.installed.as_deref())))
+          .child(paragraph(done_message(self.reason)))
           .child(
-            div().flex().flex_col().gap_1().children(
-              details(&plan, cfg!(windows), &releases)
-                .into_iter()
-                .map(|line| div().text_size(px(13.0)).child(line)),
+            div().flex().child(
+              primary("open", "Open Visr")
+                .on_click(cx.listener(|setup, _, window, cx| setup.open_app(window, cx))),
             ),
           )
-          .child(
-            div()
-              .flex()
-              .items_center()
-              .gap_4()
-              .child(button("install", action, true).on_click(
-                cx.listener(move |setup, _, window, cx| setup.install(plan.clone(), window, cx)),
-              ))
-              .child(link("script", "View the installer", script))
-              .child(manual()),
-          )
-          .into_any_element()
-      }
-      State::Installing(plan) => {
-        let plan = plan.clone();
-        column()
-          .child(heading(&format!("Installing herdr-core {}…", plan.version)))
-          .child(log(&self.log))
-          .child(
-            div()
-              .flex()
-              .child(button("cancel", "Cancel", false).on_click(
-                cx.listener(move |setup, _, _, cx| setup.cancel_install(plan.clone(), cx)),
-              )),
-          )
-          .into_any_element()
-      }
-      State::Connecting => heading("Starting herdr-core…").into_any_element(),
-      State::Done => column()
-        .child(heading(&done_title(self.reason, self.installed.as_deref())))
-        .child(paragraph(done_message(self.reason)))
-        .child(
-          div().flex().child(
-            button("open", "Open Visr", true)
-              .on_click(cx.listener(|setup, _, window, cx| setup.open_app(window, cx))),
-          ),
-        )
-        .into_any_element(),
-      State::Failed { message, retry } => {
-        let label = match retry {
-          Retry::Connect => "Try connecting again",
-          _ => "Try again",
-        };
-        let retry = retry.clone();
-        let text = self.log.join("\n");
-        let mut row =
-          div()
-            .flex()
-            .items_center()
-            .gap_4()
-            .child(button("retry", label, true).on_click(
-              cx.listener(move |setup, _, window, cx| setup.retry(retry.clone(), window, cx)),
-            ));
-        if !self.log.is_empty() {
-          row = row.child(button("copy", "Copy log", false).on_click(cx.listener(
-            move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
-          )));
+          .into_any_element(),
+        State::Failed { message, retry } => {
+          let label = match retry {
+            Retry::Connect => "Try connecting again",
+            _ => "Try again",
+          };
+          let retry = retry.clone();
+          let text = self.log.join("\n");
+          let try_again = primary("retry", label).on_click(
+            cx.listener(move |setup, _, window, cx| setup.retry(retry.clone(), window, cx)),
+          );
+          let mut row = actions().child(try_again);
+          if !self.log.is_empty() {
+            row = row.child(secondary("copy", "Copy log").on_click(cx.listener(
+              move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+            )));
+          }
+          column()
+            .child(heading("That didn't work"))
+            .child(paragraph(message))
+            .children((!self.log.is_empty()).then(|| log(&self.log)))
+            .child(row.child(manual()))
+            .into_any_element()
         }
-        column()
-          .child(heading("That didn't work"))
+        State::Unsupported(message) => column()
+          .child(heading("herdr-core can't be installed from here"))
           .child(paragraph(message))
-          .children((!self.log.is_empty()).then(|| log(&self.log)))
-          .child(row.child(manual()))
-          .into_any_element()
-      }
-      State::Unsupported(message) => column()
-        .child(heading("herdr-core can't be installed from here"))
-        .child(paragraph(message))
-        .child(manual())
-        .into_any_element(),
-    };
+          .child(manual())
+          .into_any_element(),
+      };
 
     div()
       .id("setup")
@@ -667,7 +667,7 @@ impl Render for Setup {
       .p_8()
       .bg(colors.surface)
       .text_color(colors.text)
-      .text_size(px(15.0))
+      .text_size(px(TEXT_BASE))
       .child(
         div()
           .w(px(540.0))

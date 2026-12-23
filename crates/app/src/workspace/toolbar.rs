@@ -9,13 +9,13 @@ use super::*;
 /// The room under the panes: a button's height and a small gap above it. The window's own
 /// padding goes below.
 pub(super) const TOOLBAR_HEIGHT: f32 = BUTTON_HEIGHT + 4.0;
-const BUTTON_HEIGHT: f32 = 22.0;
+const BUTTON_HEIGHT: f32 = TITLEBAR_BUTTON;
 
 /// The toolbar's menu, open at `position` for the folder the terminal was in when it opened.
 pub(super) struct ToolbarMenu {
   position: Point<Pixels>,
   folder: Option<String>,
-  /// Fades in.
+  /// How far open it is; heading for 0, it is closing.
   pub(super) shown: Tween,
 }
 
@@ -48,10 +48,22 @@ impl Workspace {
     terminal_dir(&self.client, self.layout.focused()?)
   }
 
+  /// Starts closing the toolbar's menu, if it is open.
+  fn close_toolbar_menu(&mut self) {
+    if let Some(menu) = &mut self.toolbar_menu {
+      close(&mut menu.shown);
+    }
+  }
+
   /// Opens the menu upward from the button, its right edge on the button's.
   /// The button opens the menu, and closes it when it is already open.
   fn toggle_toolbar_menu(&mut self, cx: &mut Context<Self>) {
-    if self.toolbar_menu.take().is_some() {
+    let is_open = self
+      .toolbar_menu
+      .as_ref()
+      .is_some_and(|menu| menu.shown.target() > 0.0);
+    if is_open {
+      self.close_toolbar_menu();
       cx.notify();
       return;
     }
@@ -59,7 +71,7 @@ impl Workspace {
       return;
     };
     let position = point(button.right(), button.top() - px(8.0));
-    self.menu = None;
+    self.close_menu();
     self.toolbar_menu = Some(ToolbarMenu {
       position,
       folder: self.working_dir(),
@@ -71,12 +83,10 @@ impl Workspace {
   /// Only while a terminal is active.
   pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
     self.layout.focused()?;
-    let colors = Colors::active(cx);
+    let colors = self.colors(cx);
     let bounds = Rc::clone(&self.more_bounds);
-    let more = chrome_button("toolbar-more", colors)
-      .size(px(BUTTON_HEIGHT))
-      .relative()
-      .child(glyph_icon(ICON_ELLIPSIS))
+    let more = icon_button("toolbar-more", colors)
+      .child(icon(ICON_ELLIPSIS, colors.text_muted, IconSize::Small))
       .child(
         canvas(
           move |measured, _, _| {
@@ -98,22 +108,24 @@ impl Workspace {
       }));
     let panel_button = |id: &'static str,
                         panel: Panel,
-                        glyph: (&'static str, f32),
+                        path: &'static str,
                         label: &'static str,
                         cx: &mut Context<Self>| {
-      chrome_button(id, colors)
-        .w_auto()
-        .h(px(BUTTON_HEIGHT))
+      ghost_button(id, self.panel == Some(panel), colors)
         // The icon's box has room around its drawing and the text does not, so the icon side
         // takes less to look the same as the other.
-        .pl(px(4.0))
-        .pr(px(8.0))
-        .gap_1()
-        .when(self.panel == Some(panel), |button| {
-          button.bg(colors.surface_active)
-        })
-        .child(glyph_icon(glyph))
-        .child(div().text_size(px(12.0)).child(label))
+        .pl_1()
+        .pr_2()
+        .child(icon(
+          path,
+          if self.panel == Some(panel) {
+            colors.text
+          } else {
+            colors.text_muted
+          },
+          IconSize::Small,
+        ))
+        .child(label)
         .on_click(cx.listener(move |workspace, _, _, cx| {
           workspace.toggle_panel(panel, cx);
         }))
@@ -155,19 +167,10 @@ impl Workspace {
     let open_folder = folder.clone();
     let open_editor = folder.clone();
     let new_terminal = folder;
-    let colors = Colors::active(cx);
+    let colors = self.colors(cx);
     let menu_colors = menu_colors(colors);
-    let panel = div()
-      .w(px(220.0))
-      .py_1()
-      .rounded_lg()
-      .border_1()
-      .border_color(colors.surface_hover_strong)
-      .bg(colors.surface_raised)
-      .shadow_lg()
-      .text_size(px(13.0))
-      .text_color(colors.text)
-      .occlude()
+    let panel = menu_panel(self.menu_opacity(), colors)
+      .w(px(MENU_MIN_WIDTH))
       // A press on the button itself is the button's: it closes the menu with its own click.
       .on_mouse_down_out(cx.listener(|workspace, event: &MouseDownEvent, _, cx| {
         let on_button = workspace
@@ -175,21 +178,21 @@ impl Workspace {
           .borrow()
           .is_some_and(|button| button.contains(&event.position));
         if !on_button {
-          workspace.toolbar_menu = None;
+          workspace.close_toolbar_menu();
           cx.notify();
         }
       }))
       .child(
         menu_item_icon(
           "open-folder",
-          glyph(ICON_FOLDER_OPENED, colors),
+          icon(ICON_FOLDER_OPENED, colors.text_muted, IconSize::Small).into_any_element(),
           "Open Folder",
           has_folder,
           menu_colors,
         )
         .when(has_folder, |item| {
           item.on_click(cx.listener(move |workspace, _, _, cx| {
-            workspace.toolbar_menu = None;
+            workspace.close_toolbar_menu();
             if let Some(folder) = &open_folder {
               editors::open_folder(std::path::Path::new(folder));
             }
@@ -205,16 +208,13 @@ impl Workspace {
             .size(px(12.0))
             .text_color(rgb(editor.color))
             .into_any_element(),
-          None => div()
-            .text_color(rgb(editor.color))
-            .child(glyph_icon(ICON_CODE))
-            .into_any_element(),
+          None => icon(ICON_CODE, rgb(editor.color).into(), IconSize::Small).into_any_element(),
         };
         menu_item_icon("open-editor", logo, &label, has_folder, menu_colors).when(
           has_folder,
           |item| {
             item.on_click(cx.listener(move |workspace, _, _, cx| {
-              workspace.toolbar_menu = None;
+              workspace.close_toolbar_menu();
               if let Some(folder) = &open_editor {
                 editor.open(std::path::Path::new(folder));
               }
@@ -227,51 +227,53 @@ impl Workspace {
       .child(
         menu_item_icon(
           "new-terminal",
-          glyph(ICON_TERMINAL, colors),
+          icon(ICON_TERMINAL, colors.text_muted, IconSize::Small).into_any_element(),
           "New Terminal",
           has_folder,
           menu_colors,
         )
         .when(has_folder, |item| {
           item.on_click(cx.listener(move |workspace, _, window, cx| {
-            workspace.toolbar_menu = None;
+            workspace.close_toolbar_menu();
             workspace.new_tab_in(new_terminal.clone(), window, cx);
           }))
         }),
       )
       .child(menu_separator(menu_colors))
       .child(
-        menu_item(
+        menu_item_icon(
           "settings",
+          icon(ICON_SETTINGS, colors.text_muted, IconSize::Small).into_any_element(),
           "Settings",
-          self.shortcut(Action::OpenSettings),
           true,
           menu_colors,
         )
         .on_click(cx.listener(|workspace, _, _, cx| {
-          workspace.toolbar_menu = None;
+          workspace.close_toolbar_menu();
+          cx.notify();
           cx.defer(open_settings);
         })),
       )
       .children(self.core_update().map(|plan| {
-        menu_item(
-          "update-core",
-          "Update herdr-core",
-          Some(plan.version.clone()),
-          true,
-          menu_colors,
-        )
-        .on_click(cx.listener(|workspace, _, _, cx| {
-          workspace.toolbar_menu = None;
-          cx.defer(|cx| open_settings_on(Section::Updates, cx));
-        }))
+        menu_item("update-core", "Update herdr-core", None, true, menu_colors)
+          .child(caption(plan.version.clone(), colors))
+          .on_click(cx.listener(|workspace, _, _, cx| {
+            workspace.close_toolbar_menu();
+            cx.notify();
+            cx.defer(|cx| open_settings_on(Section::Updates, cx));
+          }))
       }));
     Some(deferred(
       anchored()
         .position(menu.position)
         .anchor(Anchor::BottomRight)
         .snap_to_window()
-        .child(div().opacity(menu.shown.value(now)).child(panel)),
+        .child(popup(
+          panel,
+          menu.shown.value(now),
+          menu.shown.target() == 0.0,
+          PopupSide::Above,
+        )),
     ))
   }
 }

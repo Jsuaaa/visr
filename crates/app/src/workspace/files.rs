@@ -4,17 +4,14 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use ui::file_icons;
+use ui::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT};
 
 use crate::tree;
 
-use super::panel::panel_frame;
+use super::panel::{panel_frame, panel_note};
 use super::*;
 
-const ROW_HEIGHT_FILES: f32 = 24.0;
 const INDENT: f32 = 14.0;
-/// Codicons: chevrons for a folder closed and open.
-const CHEVRON_RIGHT: &str = "\u{eab6}";
-const CHEVRON_DOWN: &str = "\u{eab4}";
 
 impl Workspace {
   /// Opens or closes a folder. It opens at once and its entries follow as soon as the background
@@ -58,44 +55,40 @@ impl Workspace {
   }
 
   fn file_row(&self, row: tree::Row, cx: &mut Context<Self>) -> AnyElement {
-    let colors = Colors::active(cx);
+    let colors = self.colors(cx);
     let icon = if row.is_dir {
       file_icons::folder(&row.name)
     } else {
       file_icons::file(&row.name)
     };
     let chevron = row.is_dir.then_some(if row.expanded {
-      CHEVRON_DOWN
+      ICON_CHEVRON_DOWN
     } else {
-      CHEVRON_RIGHT
+      ICON_CHEVRON_RIGHT
     });
     let path = row.path.clone();
     // A folder opens; a file opens in the editor, when there is one.
     let acts = row.is_dir || !self.editors.is_empty();
     let is_dir = row.is_dir;
-    div()
-      .id(SharedString::from(row.path.to_string_lossy().into_owned()))
-      .relative()
-      .h(px(ROW_HEIGHT_FILES))
+    let id = SharedString::from(row.path.to_string_lossy().into_owned());
+    let line = if acts {
+      list_row(id, RowSize::Compact, false, colors).on_click(cx.listener(
+        move |workspace, _, _, cx| {
+          if is_dir {
+            workspace.toggle_dir(path.clone(), cx);
+          } else {
+            workspace.open_in_editor(&path);
+          }
+        },
+      ))
+    } else {
+      row_frame(RowSize::Compact).id(id).relative()
+    };
+    line
       .w_full()
       .pl(px(ROW_INSET + INDENT * row.depth as f32))
       .pr(px(ROW_INSET))
-      .flex()
-      .items_center()
       .gap_1()
-      .rounded_md()
-      .when(acts, |item| {
-        item
-          .cursor_pointer()
-          .hover(|item| item.bg(colors.surface_hover))
-          .on_click(cx.listener(move |workspace, _, _, cx| {
-            if is_dir {
-              workspace.toggle_dir(path.clone(), cx);
-            } else {
-              workspace.open_in_editor(&path);
-            }
-          }))
-      })
       // A faint line under each ancestor's chevron, to follow deep nesting.
       .children((0..row.depth).map(|level| {
         div()
@@ -110,10 +103,7 @@ impl Workspace {
         div()
           .w(px(12.0))
           .flex_none()
-          .font_family(ICON_FONT)
-          .text_size(px(11.0))
-          .text_color(colors.text_muted)
-          .children(chevron),
+          .children(chevron.map(|path| small_icon(path, colors.text_muted, IconSize::Tiny))),
       )
       .child(gpui::img(icon).size(px(16.0)).flex_none())
       .child(div().min_w_0().truncate().child(row.name))
@@ -128,7 +118,12 @@ impl Workspace {
       .as_ref()
       .and_then(|root| root.file_name())
       .map(|name| name.to_string_lossy().into_owned())
-      .map(|name| div().min_w_0().truncate().child(name).into_any_element());
+      .map(|name| {
+        caption(name, colors)
+          .min_w_0()
+          .truncate()
+          .into_any_element()
+      });
     let body = if self.files.root.is_some() {
       gpui::uniform_list(
         "files-list",
@@ -146,17 +141,11 @@ impl Workspace {
       .min_h_0()
       .into_any_element()
     } else if self.layout.focused().is_none() {
-      div()
-        .px_4()
-        .py_2()
-        .text_size(px(12.0))
-        .text_color(colors.text_muted)
-        .child("No terminal open.")
-        .into_any_element()
+      panel_note("No terminal open.", colors)
     } else {
       // Nothing to show until the first listing comes back.
       div().into_any_element()
     };
-    panel_frame("FILES", None, folder, body, colors)
+    panel_frame("Files", None, folder, body, colors)
   }
 }

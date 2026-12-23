@@ -6,6 +6,8 @@
 mod about;
 mod assets;
 mod connection;
+#[cfg(test)]
+mod design_rules;
 #[cfg(target_os = "macos")]
 mod dock;
 mod editors;
@@ -80,8 +82,7 @@ fn main() {
         system_appearance(cx.window_appearance()),
         &config::themes_dir(),
       );
-      ui::colors::install(&loaded.theme.ui, cx);
-      cx.set_global(TerminalColors::new(&loaded.theme.terminal));
+      install_theme(&loaded.theme, cx);
       // Shown once, when the window opens.
       let theme_notice = notice(&config.messages, &loaded.messages);
       let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
@@ -142,6 +143,12 @@ fn main() {
     });
 }
 
+/// Makes `theme` the one every window draws with.
+pub(crate) fn install_theme(theme: &theme::Theme, cx: &mut App) {
+  ui::colors::install(&theme.ui, cx);
+  cx.set_global(TerminalColors::new(&theme.terminal));
+}
+
 /// Waits for the first window, which GPUI opens on the next tick, and stops the app when it can't
 /// be opened, as there is nothing else to show. Detached: nothing owns the app's first window.
 fn expect_opened<V: 'static, E: std::fmt::Debug + 'static>(
@@ -195,7 +202,7 @@ pub(crate) fn ui_font_family(window: &gpui::Window, cx: &App) -> SharedString {
   ui_font(cx).unwrap_or_else(|| window.text_style().font_family)
 }
 
-/// Which built-in theme the system appearance asks for when `config.toml` names none.
+/// Which built-in theme the system appearance asks for.
 pub(crate) fn system_appearance(appearance: WindowAppearance) -> Appearance {
   match appearance {
     WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,

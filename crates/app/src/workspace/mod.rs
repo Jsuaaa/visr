@@ -20,31 +20,39 @@ use app_state::{
 };
 use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
-  AnyElement, App, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Hsla, KeyDownEvent,
-  MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
-  ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas, deferred,
-  div, img, point, prelude::*, px, relative, rgb,
+  AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, Entity, FocusHandle, Hsla,
+  KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
+  Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window,
+  anchored, canvas, deferred, div, point, prelude::*, px, relative, rgb,
 };
 use hc_client::{Client, Notice};
 use hc_proto::types::{
   Change, RemoveResult, RunParams, Size, SubscribeResult, TemplateInfo, Terminal, TerminalParams,
   TerminalState,
 };
+use ui::badge::dot;
+use ui::button::{ghost_button, icon_button};
+use ui::card::{banner, lifted_pane, pane_frame};
 use ui::colors::{Colors, chrome_opacity, dim_overlay, glass, layer_opacity};
 use ui::icons::{
-  ICON_CODE, ICON_ELLIPSIS, ICON_EXPAND, ICON_FOLDER, ICON_FOLDER_OPENED, ICON_FONT, ICON_RESTORE,
-  ICON_SOURCE_CONTROL, ICON_TERMINAL, ShellColors, StackColors, close_icon, glyph_icon, plus_icon,
-  shell_icon, sidebar_icon, split_icon, stack_icon, titlebar_button,
+  ICON_ADD, ICON_CLOSE, ICON_CODE, ICON_ELLIPSIS, ICON_EXPAND, ICON_FOLDER, ICON_FOLDER_OPENED,
+  ICON_RESTORE, ICON_SETTINGS, ICON_SIDEBAR, ICON_SOURCE_CONTROL, ICON_TERMINAL, IconSize,
+  ShellColors, StackColors, icon, shell_icon, small_icon, split_icon, stack_icon,
 };
-use ui::menu::{MenuColors, menu_item, menu_item_icon, menu_separator};
+use ui::kbd::Kbd;
+use ui::menu::{
+  MenuColors, PopupSide, menu_item, menu_item_icon, menu_panel, menu_separator, popup,
+};
 use ui::motion::{self, Tween};
+use ui::row::{RowSize, dragged_row, list_row, row_frame};
+use ui::text::{caption, group_label, note};
 use ui::text_field::{FieldEvent, TextField, TextFieldColors};
 use ui::tokens::{
   DIVIDER_WIDTH, DROP_MARKER_HEIGHT, GLASS_ALPHA, HEADER_PADDING, ICON_BOX, LINE_GAP,
-  MENU_MAX_WIDTH, MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_BORDER_WIDTH, PANE_CHROME_HEIGHT,
-  PANE_CHROME_WIDTH, PANE_EDGE, PANE_HEADER_HEIGHT, PANE_INNER_RADIUS, PANE_PADDING_BOTTOM,
-  PANE_PADDING_LEFT, PANE_RADIUS, ROW_HEIGHT, ROW_INSET, ROW_TEXT_SIZE, TITLEBAR_BUTTON,
-  TITLEBAR_HEIGHT, TITLEBAR_NUDGE, TOGGLE_GAP, TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
+  MENU_MAX_WIDTH, MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_CHROME_HEIGHT, PANE_CHROME_WIDTH,
+  PANE_EDGE, PANE_HEADER_HEIGHT, PANE_INNER_RADIUS, PANE_PADDING_BOTTOM, PANE_PADDING_LEFT,
+  RADIUS_LG, RADIUS_SM, ROW_HEIGHT, ROW_INSET, TEXT_SM, TEXT_XS, TITLEBAR_BUTTON, TITLEBAR_HEIGHT,
+  TITLEBAR_NUDGE, TOGGLE_GAP, TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
 };
 
 mod actions;
@@ -117,8 +125,20 @@ enum MenuTarget {
 struct SidebarMenu {
   position: Point<Pixels>,
   target: MenuTarget,
-  /// Fades in.
+  /// How far open it is; heading for 0, it is closing.
   shown: Tween,
+}
+
+/// Sends a menu's `shown` toward closed. A menu already closing keeps its pace.
+fn close(shown: &mut Tween) {
+  if shown.target() > 0.0 {
+    *shown = shown.retarget(0.0, Instant::now(), motion::duration());
+  }
+}
+
+/// Whether a menu has finished closing, so it can go.
+fn is_closed(shown: &Tween, now: Instant) -> bool {
+  shown.target() == 0.0 && shown.done(now)
 }
 
 /// A sidebar row or folder being renamed in place.
@@ -186,6 +206,8 @@ pub(crate) struct Workspace {
   /// The theme in use, with the person's unsaved edits. `None` until one is applied or the
   /// settings window reads it from disk.
   theme: Option<theme::Theme>,
+  /// Refreshed on theme reload, including the Custom that is not on screen.
+  custom_colors: HashMap<theme::Appearance, (String, theme::Theme)>,
   /// What the Appearance settings changed in memory and have yet to write.
   appearance_pending: Pending,
   /// Why the Appearance settings couldn't save, as a full sentence; cleared by the next save that
@@ -195,6 +217,7 @@ pub(crate) struct Workspace {
   _appearance_debounce: Option<Task<()>>,
   /// The write under way. It is never replaced while it runs, or a change would be lost.
   _appearance_write: Option<Task<()>>,
+  appearance_saving: Pending,
   /// The file picker and the copy of the image it returned.
   _appearance_choose: Option<Task<()>>,
   /// The window background and blur last put on the window, so a slider drag that changes neither
@@ -368,7 +391,7 @@ impl Workspace {
     });
 
     let appearance = cx.observe_window_appearance(window, |workspace, window, cx| {
-      workspace.follow_system_appearance(window, cx);
+      workspace.reload_theme(window, cx);
     });
 
     let live: Vec<&str> = snapshot
@@ -405,10 +428,12 @@ impl Workspace {
       wallpaper_error: None,
       _wallpaper_load: None,
       theme: None,
+      custom_colors: HashMap::new(),
       appearance_pending: Pending::default(),
       appearance_notice: None,
       _appearance_debounce: None,
       _appearance_write: None,
+      appearance_saving: Pending::default(),
       _appearance_choose: None,
       applied_look: None,
       reconnecting: false,
@@ -464,7 +489,7 @@ impl Workspace {
     workspace.check_config(window, cx);
     workspace.load_wallpaper(cx);
     workspace.apply_window_look(window);
-    workspace.follow_system_appearance(window, cx);
+    workspace.reload_theme(window, cx);
     workspace.check_core_update(cx);
     workspace
   }
@@ -488,36 +513,86 @@ impl Workspace {
     }
   }
 
-  /// With no theme named in `config.toml`, swaps both built-in themes in at once: the globals
-  /// first, then every open terminal's palette, then a single repaint.
-  fn follow_system_appearance(&mut self, window: &Window, cx: &mut Context<Self>) {
-    if self.config.theme != ThemeChoice::System {
-      return;
-    }
-    let theme = theme::default_theme(system_appearance(window.appearance())).theme;
-    self.apply_theme(&theme, cx);
-  }
-
-  /// Reads the configured theme again off the UI thread, so edits to its file show without a
-  /// restart. Issues are shown in the banner, which a clean load clears. The banner also carries
-  /// what the applied config left out, so a theme reload doesn't hide it.
+  /// Reads the theme for the system's appearance off the UI thread: when that appearance changes,
+  /// and so edits to the theme's file show without a restart. Issues are shown in the banner, which
+  /// a clean load clears. The banner also carries what the applied config left out, so a theme
+  /// reload doesn't hide it.
   ///
   /// Uses the theme named by the config last applied in memory, not a fresh read of `config.toml`,
   /// so a press before the window's config check finishes reloads the previous choice.
   fn reload_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
-    let choice = self.config.theme.clone();
-    let config_messages = self.config.messages.clone();
+    let mut config = self.config.clone();
+    let previous = config.theme.clone();
+    let before = self.custom_colors.clone();
+    let writing: Vec<_> = self
+      .appearance_pending
+      .customs
+      .iter()
+      .chain(&self.appearance_saving.customs)
+      .map(|theme| theme.appearance)
+      .collect();
     let system = system_appearance(window.appearance());
     self._theme_reload = Some(cx.spawn(async move |this, cx| {
-      let loaded = cx
+      let (choice, recovered, loaded, customs) = cx
         .background_executor()
-        .spawn(async move { LoadedTheme::load(&choice, system, &config::themes_dir()) })
+        .spawn(async move {
+          let dir = config::themes_dir();
+          let recovered = config.retry_legacy_theme(&dir);
+          let loaded = LoadedTheme::load(&config.theme, system, &dir);
+          let customs = [theme::Appearance::Dark, theme::Appearance::Light].map(|appearance| {
+            let name = config.theme.name(appearance);
+            let colors = (name == appearance_write::custom_name(appearance)
+              || name == appearance_write::EARLIER_CUSTOM)
+              .then(|| LoadedTheme::find(name, &dir).ok())
+              .flatten()
+              .filter(|found| found.theme.appearance == appearance)
+              .map(|found| (name.to_owned(), found.theme));
+            (appearance, colors)
+          });
+          (config.theme, recovered, loaded, customs)
+        })
         .await;
       let _ = this.update(cx, |workspace, cx| {
-        workspace.theme_notice = notice(&config_messages, &loaded.messages);
+        if recovered && workspace.config.theme == previous {
+          workspace.config.discard_legacy_theme();
+          workspace.config.theme = choice.clone();
+        }
+        if workspace.config.theme.name(system) != choice.name(system) {
+          return;
+        }
+        for (appearance, colors) in customs {
+          let is_current = colors
+            .as_ref()
+            .is_some_and(|(name, _)| name == workspace.config.theme.name(appearance));
+          // A reload cannot replace an edit made while it was reading the file.
+          if writing.contains(&appearance)
+            || workspace.custom_colors.get(&appearance) != before.get(&appearance)
+            || workspace
+              .appearance_pending
+              .customs
+              .iter()
+              .chain(&workspace.appearance_saving.customs)
+              .any(|theme| theme.appearance == appearance)
+          {
+            continue;
+          }
+          if let Some(colors) = colors.filter(|_| is_current) {
+            workspace.custom_colors.insert(appearance, colors);
+          } else {
+            workspace.custom_colors.remove(&appearance);
+          }
+        }
+        let name = workspace.config.theme.name(system);
         let theme = workspace
-          .appearance_pending
-          .overlay_theme(&workspace.config.theme, loaded.theme);
+          .appearance_saving
+          .overlay_theme(name, loaded.theme);
+        let theme = workspace.appearance_pending.overlay_theme(name, theme);
+        let theme = workspace
+          .custom_colors
+          .get(&system)
+          .filter(|(cached_name, _)| cached_name == name)
+          .map_or(theme, |(_, colors)| colors.clone());
+        workspace.theme_notice = notice(&workspace.config.messages, &loaded.messages);
         workspace.apply_theme(&theme, cx);
       });
     }));
@@ -526,8 +601,7 @@ impl Workspace {
   /// Installs `theme` for the chrome and every terminal, and repaints once.
   fn apply_theme(&mut self, theme: &theme::Theme, cx: &mut Context<Self>) {
     self.theme = Some(theme.clone());
-    ui::colors::install(&theme.ui, cx);
-    cx.set_global(TerminalColors::new(&theme.terminal));
+    crate::install_theme(theme, cx);
     let palette = TerminalColors::palette(cx);
     for pane in self.panes.values() {
       pane
@@ -551,22 +625,9 @@ impl Workspace {
 /// The colors every context menu draws its rows and separators with.
 fn menu_colors(colors: Colors) -> MenuColors {
   MenuColors {
-    separator: colors.surface_hover_strong,
+    separator: colors.border,
     hover_background: colors.surface_raised_hover,
-    dim_text: colors.text_muted,
   }
-}
-
-/// A title bar or toolbar button in the workspace's colors.
-fn chrome_button(id: &'static str, colors: Colors) -> gpui::Stateful<gpui::Div> {
-  titlebar_button(id, colors.surface_hover).text_color(colors.text_muted)
-}
-
-fn glyph(icon: (&'static str, f32), colors: Colors) -> AnyElement {
-  div()
-    .text_color(colors.text_muted)
-    .child(glyph_icon(icon))
-    .into_any_element()
 }
 
 /// A double click on the title bar does what the system says: zoom the window by default.

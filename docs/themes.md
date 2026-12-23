@@ -5,32 +5,47 @@ the terminals. Changing the theme never needs a rebuild.
 
 ## Choosing a theme
 
-The `theme` setting in `config.toml` decides which theme Visr uses:
+Visr follows the system appearance, and switches live when it changes. The `[theme]` table in
+`config.toml` names the theme for each one:
 
 ```toml
-theme = "tokyo_night"
+[theme]
+dark = "tokyo_night"
+light = "github_light"
 ```
 
-- **Named.** With a `theme` line, that theme is used whatever the system appearance is.
-- **System.** Without a `theme` line, Visr follows the system appearance: `default` when it is
-  dark and `default_light` when it is light. It switches live when the system changes.
+A missing key is `default` for `dark` and `default_light` for `light`. Each theme is made for one
+appearance, set in its file, and works only for that one.
+
+Earlier versions wrote a single `theme = "tokyo_night"`. Visr still reads it: the theme is used for
+its own appearance, and the default for the other.
+
+**Going back to an older Visr:** back up `config.toml`, then replace the entire `[theme]` table
+with a single `theme = "…"` line before the first table header. Pick a theme available in that
+version, or omit the line to use its defaults. Leave other sections and the files in `themes/`
+in place. An older Visr expects a string and cannot read the config with the `[theme]` table.
 
 The name is the file name without `.toml`. Visr looks for `<config dir>/themes/<name>.toml` first,
 then among the built-in themes, so a user file with a built-in's name replaces it. The config
 folder is the one holding `config.toml`: `~/.config/visr` on macOS and Linux, `%APPDATA%\visr` on
 Windows, or the folder of the file `VISR_CONFIG` points at.
 
-The built-in themes are `default`, `midnight` and `ember` (dark), and `default_light`, `paper` and
-`mist` (light).
+The built-in themes are:
+
+- Dark: `default`, `ayu`, `catppuccin_mocha`, `dracula`, `gruvbox`, `nord`, `one_dark`, `rose_pine`
+  and `tokyo_night`.
+- Light: `default_light`, `catppuccin_latte` and `github_light`.
+
+All but the two defaults are ports of well-known themes. Their terminal colors are the originals'.
+In the chrome, a color that was hard to read is a lighter or darker shade of the original.
 
 ### Applying changes
 
 Visr reads `config.toml` again as soon as it is saved (or, if Visr could not watch its folder,
-when the window becomes active), and a changed `theme` line applies then. Visr does not watch the
+when the window becomes active), and a changed `[theme]` applies then. Visr does not watch the
 files in `themes/`. After editing a theme file, press the `reload_theme` shortcut. By default it is
 `cmd-shift-r` on macOS and `ctrl-shift-r` elsewhere, and `reload_theme` under `[keys]` in
-`config.toml` changes it. While no `theme` line is set, the system appearance is followed on its
-own.
+`config.toml` changes it.
 
 ### The Appearance settings
 
@@ -38,21 +53,32 @@ The Appearance section of the Settings window (the `open_settings` shortcut, `cm
 `ctrl-shift-,` elsewhere, also in the app menu on macOS and in the toolbar's menu) changes all of
 this without editing a file. Settings opens in a window of its own that stays above Visr's
 window, and the terminals show each change while it stays open. It lists
-"Match system", every theme it finds and Custom, and sets the wallpaper: it copies the image you
+every theme it finds and a Custom for each appearance, and sets the wallpaper: it copies the image you
 choose into `wallpapers/` next to `config.toml`, with dim. On macOS a HEIC photo is copied as a
 JPEG, made with the system's `sips`; Windows can't read HEIC, so choose a JPEG or PNG there.
 
-Each theme shows a few of its colors beside its name. Custom is the one theme whose colors you
-edit there. Picking it the first time makes it a copy of `default`; "Based on" starts it again
-from any built-in theme, and asks first when that would replace colors you set. It edits nine colors: the background and sidebar, text, muted text, the
-focused pane edge, the accent, and the terminal's text, background, cursor and selection.
+The themes are cards in two strips that scroll sideways: the ones for a dark system and the ones for
+a light system, with one picked in each. Each card shows the theme's terminal text, selection,
+accent and ANSI colors.
+
+Each strip ends with a Custom, the one theme whose colors you edit there. Picking it the first time
+makes it a copy of the default; "Based on" starts it again from any built-in theme of the same
+appearance, and asks first when that would replace colors you set. The colors shown are those of the
+Custom you clicked last, and a change to the one the system isn't using shows on its card. It edits
+nine colors: the background and sidebar, text, muted text, the focused pane edge, the accent, and
+the terminal's text, background, cursor and selection. Changing
+the accent also picks the label color that reads best on it.
 
 Changes show at once and are saved a moment later. Wallpaper and theme changes edit `config.toml`
-in place and keep its comments and other keys. Custom is saved as a complete theme file,
-`themes/custom.toml`, and `theme = "custom"` is set. Visr starts that file with the line
-`# Written by Visr's settings.` and rewrites only files that begin with it: if a
-`custom.toml` you wrote exists, Visr shows it as Custom but doesn't save over it. Remove that line
-to keep a file as it is. Built-in themes are never written to disk.
+in place and keep its comments and other keys. Each Custom is saved as a complete
+theme file, `themes/custom_dark.toml` or `themes/custom_light.toml`, which `[theme]` then names.
+Visr starts those files with the line `# Written by Visr's settings, format 2.` and rewrites only
+files that begin with it, or with the `# Written by Visr's settings.` of earlier versions. If you
+wrote one of them yourself, Visr shows it as Custom but doesn't save over it. Remove that line to
+keep a file as it is. The `themes/custom.toml` of earlier versions is the Custom of its own
+appearance until you edit it; the edit is saved in the new file, and the old one is left alone.
+Built-in themes are never
+written to disk.
 
 ## The file
 
@@ -76,7 +102,7 @@ Colors are strings, `#rrggbb` or `#rrggbbaa`.
 
 | Key          | Meaning                                                                          |
 | ------------ | -------------------------------------------------------------------------------- |
-| `name`       | A label for the theme. The file name is what `theme` refers to.                  |
+| `name`       | A label for the theme. The file name is what `[theme]` refers to.                |
 | `appearance` | `"dark"` or `"light"`. Chooses the built-in theme that fills in missing roles.   |
 
 ### `[ui]`
@@ -86,24 +112,27 @@ focused pane's title, the pane body, the startup screen) takes its colors from `
 
 | Role                   | Where it shows                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `surface`              | The window and the sidebar behind everything else.                                                              |
-| `surface_hover`        | A row or a button under the pointer.                                                                            |
-| `surface_active`       | The active row, an icon's backing and a secondary button.                                                       |
-| `surface_hover_strong` | A button under the pointer inside a row that is itself hovered or active, and the edge and the separators of a menu. |
-| `surface_raised`       | Menus and other panels that float over the window.                                                              |
+| `surface`              | The window, the sidebar, the cards of the settings and a secondary button.                                      |
+| `surface_hover`        | A row or a button under the pointer, and the filled part of a slider.                                           |
+| `surface_active`       | The active row, the button of the open panel and a count's pill.                                                |
+| `surface_hover_strong` | A button being pressed or under the pointer inside a row, a shell icon's backing, and the track of a switch that is off. |
+| `surface_raised`       | Menus and other panels that float over the window, and the knob of a switch that is off.                        |
 | `surface_raised_hover` | A menu row under the pointer.                                                                                   |
-| `surface_sunken`       | A recessed area, such as the setup log box.                                                                     |
-| `surface_error`        | The banner that reports an error.                                                                               |
-| `border`               | The edge of a pane and the divider lines.                                                                      |
-| `border_focused`       | The edge of the focused pane, the sidebar's rename field, the back layer of the stack icon, a divider being hovered or dragged, and where a dragged sidebar line will land. |
+| `surface_sunken`       | The page behind the cards of the settings, the track of a slider, and a program's output.                       |
+| `surface_input`        | The background of a text field, a select and a shortcut's keys.                                                 |
+| `surface_error`        | The banner that reports an error, under text in `status_blocked`. A see-through tint of that color works in any theme. |
+| `border`               | The edge of a pane, the divider lines and the separators of a menu.                                             |
+| `border_input`         | The edge of a card, a menu, a field, a select, a secondary button and a shortcut's keys. A little stronger than `border`. |
+| `border_focused`       | The edge of the focused pane, the back layer of the stack icon, a divider being hovered or dragged, and where a dragged sidebar line will land. |
 | `border_snapped`       | A panel's edge while its width is the default one.                                                              |
-| `text`                 | The main text of the chrome, and the cursor of a text field.                                                    |
+| `text`                 | The main text of the chrome, the cursor of a text field, and the picked choice's mark.                          |
 | `text_muted`           | Labels, icons and shortcuts that stay quieter than the main text.                                               |
 | `text_secondary`       | Secondary text in the setup window.                                                                             |
 | `text_link`            | A link.                                                                                                         |
 | `text_warning`         | A warning message.                                                                                              |
 | `selection`            | The selected text of a text field.                                                                              |
-| `button_primary`       | The background of a primary button.                                                                             |
+| `button_primary`       | The background of a primary button, a switch that is on, the dot of a waiting update, and the ring around the control the keyboard is on, the field being typed in or the picked theme. |
+| `button_primary_text`  | The label of a primary button and the knob of a switch that is on. Set it whenever you set `button_primary`, so the label stays readable. |
 | `git_modified`         | A modified file in the changes panel.                                                                           |
 | `git_added`            | An added file in the changes panel.                                                                             |
 | `git_deleted`          | A deleted file in the changes panel.                                                                            |
@@ -152,8 +181,9 @@ dim = 0.3
 
 ### How the image shows
 
-The image is drawn only behind the terminals: each pane shows it cropped to cover the pane, with
-rounded corners like the pane's, and `dim` drawn over it. The gaps between panes keep the theme's
+The image is drawn only behind the terminals, cropped to cover the whole area of the panes. In a
+split, each pane shows the part of the image behind it, so together they show one picture, with
+`dim` drawn over it. The gaps between panes keep the theme's
 colors, or the terminals' background over the desktop in a see-through window. Each terminal's
 background is drawn over the image at most 72% opaque, so the image shows through. In a
 see-through window it is drawn as opaque as `[window]`'s `opacity` instead. The sidebar, side
@@ -178,17 +208,19 @@ blur = true
 
 - `opacity` is the terminals' background. The sidebar and side panel are always more opaque:
   half way from it to fully opaque. Text stays fully opaque, and the gaps between panes take the
-  terminals' background.
+  terminals' background. A row or a button that is active or under the pointer is a tint over them,
+  so it lets the desktop through too.
 - Over a wallpaper, `opacity` is how opaque the terminals' background is over the image: the
   lower it is, the more of the image shows.
 - `opacity = 1` is the same as leaving it out: the window is opaque, a wallpaper keeps its usual
   72%, and `blur` has no effect.
 - An `opacity` outside `0` to `1` is clamped, and Visr tells you once.
-- On macOS the blur has a fixed radius of 20 points and keeps the theme's colors, through a private
+- On macOS the blur has a fixed radius of 50 points and keeps the theme's colors, through a private
   macOS call that other terminals use too; a later macOS could stop honoring it. Windows uses the
   system's blur.
-- Menus, popups and the Settings and About windows stay opaque.
-- A zoomed pane is drawn opaque, so the panes under it don't show through.
+- The toolbar's and the sidebar's menus are see-through too, a little less than the sidebar so they
+  stay readable over text. The Settings and About windows stay opaque.
+- A zoomed pane is as see-through as the others: the panes under it fade out while it is zoomed.
 - The Window section of Appearance in Settings sets both, as the Opacity slider and the Blur
   switch. Blur is disabled while the slider is at Opaque.
 
@@ -205,13 +237,13 @@ A theme may set only some roles.
 - Unknown keys are ignored.
 - Each of these is reported once, as a message that names the file and the key. The rest of the
   theme still applies.
-- A name with no theme file and no built-in theme, or a file that is not valid TOML, falls back to
-  `default` with a message.
+- A name with no theme file and no built-in theme, a file that is not valid TOML, or a theme made for
+  the other appearance gives the default for that appearance, with a message.
 
 ## Example
 
 A complete theme. It sets every role, with the values of the built-in `default`. Save it as
-`<config dir>/themes/my_theme.toml` and set `theme = "my_theme"`.
+`<config dir>/themes/my_theme.toml` and set `dark = "my_theme"` under `[theme]`.
 
 ```toml
 [meta]
@@ -219,40 +251,43 @@ name = "My theme"
 appearance = "dark"
 
 [ui]
-surface = "#141516"
-surface_hover = "#222427"
-surface_active = "#2a2d31"
-surface_hover_strong = "#3a3d42"
-surface_raised = "#232528"
-surface_raised_hover = "#34373b"
-surface_sunken = "#1c1e21"
-surface_error = "#5c2b2b"
-border = "#2a2c2f"
-border_focused = "#44484d"
-border_snapped = "#3b82f6"
-text = "#c5c8c6"
-text_muted = "#808080"
-text_secondary = "#909090"
-text_link = "#7aa2f7"
-text_warning = "#e2a04a"
-selection = "#373b41"
-button_primary = "#3b6fd4"
-git_modified = "#e2c08d"
-git_added = "#81b88b"
-git_deleted = "#c74e39"
-git_untracked = "#73c991"
-git_conflict = "#e4676b"
-status_quiet = "#666666"
-status_working = "#f0c674"
-status_blocked = "#cc6666"
-status_done = "#b5bd68"
-status_exited = "#373b41"
+surface = "#0f0f0f"
+surface_hover = "#262626"
+surface_active = "#262626"
+surface_hover_strong = "#404040"
+surface_raised = "#171717"
+surface_raised_hover = "#262626"
+surface_sunken = "#060606"
+surface_input = "#171717"
+surface_error = "#ff64671f"
+border = "#262626"
+border_input = "#333333"
+border_focused = "#ebebeb40"
+border_snapped = "#045ede"
+text = "#f5f5f5"
+text_muted = "#a1a1a1"
+text_secondary = "#a1a1a1"
+text_link = "#51a2ff"
+text_warning = "#ff8904"
+selection = "#1c398e"
+button_primary = "#045ede"
+button_primary_text = "#ffffff"
+git_modified = "#ffb900"
+git_added = "#00d492"
+git_deleted = "#ff6467"
+git_untracked = "#00d492"
+git_conflict = "#ff6467"
+status_quiet = "#737373"
+status_working = "#ffb900"
+status_blocked = "#ff6467"
+status_done = "#00d492"
+status_exited = "#404040"
 
 [terminal]
-foreground = "#c5c8c6"
-background = "#1d1f21"
-cursor = "#c5c8c6"
-selection = "#373b41"
+foreground = "#f5f5f5"
+background = "#030303"
+cursor = "#f5f5f5"
+selection = "#1c398e"
 ansi = [
   "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
   "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",

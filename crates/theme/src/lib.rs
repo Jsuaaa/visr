@@ -7,14 +7,27 @@ use toml::{Table, Value};
 
 const DEFAULT_SOURCE: &str = include_str!("../themes/default.toml");
 const DEFAULT_LIGHT_SOURCE: &str = include_str!("../themes/default_light.toml");
-const MIDNIGHT_SOURCE: &str = include_str!("../themes/midnight.toml");
-const EMBER_SOURCE: &str = include_str!("../themes/ember.toml");
-const PAPER_SOURCE: &str = include_str!("../themes/paper.toml");
-const MIST_SOURCE: &str = include_str!("../themes/mist.toml");
+const AYU_SOURCE: &str = include_str!("../themes/ayu.toml");
+const CATPPUCCIN_LATTE_SOURCE: &str = include_str!("../themes/catppuccin_latte.toml");
+const CATPPUCCIN_MOCHA_SOURCE: &str = include_str!("../themes/catppuccin_mocha.toml");
+const DRACULA_SOURCE: &str = include_str!("../themes/dracula.toml");
+const GITHUB_LIGHT_SOURCE: &str = include_str!("../themes/github_light.toml");
+const GRUVBOX_SOURCE: &str = include_str!("../themes/gruvbox.toml");
+const NORD_SOURCE: &str = include_str!("../themes/nord.toml");
+const ONE_DARK_SOURCE: &str = include_str!("../themes/one_dark.toml");
+const ROSE_PINE_SOURCE: &str = include_str!("../themes/rose_pine.toml");
+const TOKYO_NIGHT_SOURCE: &str = include_str!("../themes/tokyo_night.toml");
 
 /// The first line of every theme file Visr's settings write. Visr only rewrites files that start
 /// with it, so a theme the person wrote by hand is never overwritten.
-pub const VISR_HEADER: &str = "# Written by Visr's settings.";
+///
+/// Versions that don't know every role would drop the ones they don't when rewriting the file, and
+/// they compare the whole line. So when a role is added, this line changes and the one before it
+/// joins `EARLIER_HEADERS`.
+pub const VISR_HEADER: &str = "# Written by Visr's settings, format 2.";
+
+/// The first lines earlier versions wrote. Their files are still Visr's to rewrite.
+const EARLIER_HEADERS: &[&str] = &["# Written by Visr's settings."];
 
 /// A color as written in a theme file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +49,7 @@ impl Rgba {
 }
 
 /// Whether a theme is meant for a dark or a light system appearance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Appearance {
   Dark,
   Light,
@@ -53,31 +66,37 @@ pub struct Theme {
 /// The `[ui]` roles: every color the chrome draws with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiColors {
-  /// The window and the sidebar behind everything else.
+  /// The window, the sidebar, the cards of the settings and a secondary button.
   pub surface: Rgba,
-  /// A row or a button under the pointer.
+  /// A row or a button under the pointer, and the filled part of a slider.
   pub surface_hover: Rgba,
-  /// The active row, an icon's backing and a secondary button.
+  /// The active row, the button of the open panel and a count's pill.
   pub surface_active: Rgba,
-  /// A button under the pointer inside a row that is itself hovered or active, and the edge and
-  /// the separators of a menu.
+  /// A button being pressed or under the pointer inside a row, a shell icon's backing, and the
+  /// track of a switch that is off.
   pub surface_hover_strong: Rgba,
-  /// Menus and other panels that float over the window.
+  /// Menus and other panels that float over the window, and the knob of a switch that is off.
   pub surface_raised: Rgba,
   /// A menu row under the pointer.
   pub surface_raised_hover: Rgba,
-  /// A recessed area, such as the setup log box.
+  /// The page behind the cards of the settings, the track of a slider, and a program's output.
   pub surface_sunken: Rgba,
-  /// The banner that reports an error.
+  /// The background of a text field, a select and a shortcut's keys.
+  pub surface_input: Rgba,
+  /// The banner that reports an error, under text in `status_blocked`. A see-through tint of that
+  /// color works in any theme.
   pub surface_error: Rgba,
-  /// The edge of a pane and the divider lines.
+  /// The edge of a pane, the divider lines and the separators of a menu.
   pub border: Rgba,
-  /// The edge of the focused pane, the sidebar's rename field, the back layer of the stack icon,
-  /// and a divider being hovered or dragged.
+  /// The edge of a card, a menu, a field, a select, a secondary button and a shortcut's keys. A
+  /// little stronger than `border`.
+  pub border_input: Rgba,
+  /// The edge of the focused pane, the back layer of the stack icon, a divider being hovered or
+  /// dragged, and where a dragged sidebar line will land.
   pub border_focused: Rgba,
   /// A panel's edge while its width is the default one.
   pub border_snapped: Rgba,
-  /// The main text of the chrome, and the cursor of a text field.
+  /// The main text of the chrome, the cursor of a text field, and the picked choice's mark.
   pub text: Rgba,
   /// Labels, icons and shortcuts that stay quieter than the main text.
   pub text_muted: Rgba,
@@ -89,8 +108,12 @@ pub struct UiColors {
   pub text_warning: Rgba,
   /// The selected text of a text field.
   pub selection: Rgba,
-  /// The background of a primary button.
+  /// The background of a primary button, a switch that is on, the dot of a waiting update, and the
+  /// ring around the control the keyboard is on, the field being typed in or the picked theme.
   pub button_primary: Rgba,
+  /// The label of a primary button and the knob of a switch that is on. Set it whenever you set
+  /// `button_primary`, so the label stays readable.
+  pub button_primary_text: Rgba,
   /// A modified file in the changes panel.
   pub git_modified: Rgba,
   /// An added file in the changes panel.
@@ -197,10 +220,16 @@ pub fn builtin(name: &str) -> Option<ParsedTheme> {
   match name {
     "default" => Some(default_theme(Appearance::Dark)),
     "default_light" => Some(default_theme(Appearance::Light)),
-    "midnight" => Some(built_in(MIDNIGHT_SOURCE)),
-    "ember" => Some(built_in(EMBER_SOURCE)),
-    "paper" => Some(built_in(PAPER_SOURCE)),
-    "mist" => Some(built_in(MIST_SOURCE)),
+    "ayu" => Some(built_in(AYU_SOURCE)),
+    "catppuccin_latte" => Some(built_in(CATPPUCCIN_LATTE_SOURCE)),
+    "catppuccin_mocha" => Some(built_in(CATPPUCCIN_MOCHA_SOURCE)),
+    "dracula" => Some(built_in(DRACULA_SOURCE)),
+    "github_light" => Some(built_in(GITHUB_LIGHT_SOURCE)),
+    "gruvbox" => Some(built_in(GRUVBOX_SOURCE)),
+    "nord" => Some(built_in(NORD_SOURCE)),
+    "one_dark" => Some(built_in(ONE_DARK_SOURCE)),
+    "rose_pine" => Some(built_in(ROSE_PINE_SOURCE)),
+    "tokyo_night" => Some(built_in(TOKYO_NIGHT_SOURCE)),
     _ => None,
   }
 }
@@ -210,16 +239,25 @@ pub fn builtin_names() -> &'static [&'static str] {
   &[
     "default",
     "default_light",
-    "midnight",
-    "ember",
-    "paper",
-    "mist",
+    "ayu",
+    "catppuccin_latte",
+    "catppuccin_mocha",
+    "dracula",
+    "github_light",
+    "gruvbox",
+    "nord",
+    "one_dark",
+    "rose_pine",
+    "tokyo_night",
   ]
 }
 
 /// Whether `text` is a theme file written by Visr's settings.
 pub fn is_written_by_visr(text: &str) -> bool {
-  text.lines().next() == Some(VISR_HEADER)
+  text
+    .lines()
+    .next()
+    .is_some_and(|line| line == VISR_HEADER || EARLIER_HEADERS.contains(&line))
 }
 
 /// A theme as a complete theme file: Visr's header, then every role. Reading it back with
@@ -242,8 +280,10 @@ pub fn to_toml(theme: &Theme, name: &str) -> String {
     ("surface_raised", ui.surface_raised),
     ("surface_raised_hover", ui.surface_raised_hover),
     ("surface_sunken", ui.surface_sunken),
+    ("surface_input", ui.surface_input),
     ("surface_error", ui.surface_error),
     ("border", ui.border),
+    ("border_input", ui.border_input),
     ("border_focused", ui.border_focused),
     ("border_snapped", ui.border_snapped),
     ("text", ui.text),
@@ -253,6 +293,7 @@ pub fn to_toml(theme: &Theme, name: &str) -> String {
     ("text_warning", ui.text_warning),
     ("selection", ui.selection),
     ("button_primary", ui.button_primary),
+    ("button_primary_text", ui.button_primary_text),
     ("git_modified", ui.git_modified),
     ("git_added", ui.git_added),
     ("git_deleted", ui.git_deleted),
@@ -378,8 +419,10 @@ impl UiColors {
         base.map(|base| base.surface_raised_hover),
       ),
       surface_sunken: section.color("surface_sunken", base.map(|base| base.surface_sunken)),
+      surface_input: section.color("surface_input", base.map(|base| base.surface_input)),
       surface_error: section.color("surface_error", base.map(|base| base.surface_error)),
       border: section.color("border", base.map(|base| base.border)),
+      border_input: section.color("border_input", base.map(|base| base.border_input)),
       border_focused: section.color("border_focused", base.map(|base| base.border_focused)),
       border_snapped: section.color("border_snapped", base.map(|base| base.border_snapped)),
       text: section.color("text", base.map(|base| base.text)),
@@ -389,6 +432,10 @@ impl UiColors {
       text_warning: section.color("text_warning", base.map(|base| base.text_warning)),
       selection: section.color("selection", base.map(|base| base.selection)),
       button_primary: section.color("button_primary", base.map(|base| base.button_primary)),
+      button_primary_text: section.color(
+        "button_primary_text",
+        base.map(|base| base.button_primary_text),
+      ),
       git_modified: section.color("git_modified", base.map(|base| base.git_modified)),
       git_added: section.color("git_added", base.map(|base| base.git_added)),
       git_deleted: section.color("git_deleted", base.map(|base| base.git_deleted)),
@@ -577,6 +624,14 @@ mod tests {
     let text = to_toml(&default_theme(Appearance::Dark).theme, "x");
     assert!(is_written_by_visr(&text));
     assert!(!is_written_by_visr(DEFAULT_SOURCE));
+  }
+
+  #[test]
+  fn earlier_files_are_rewritten_but_earlier_versions_leave_ours_alone() {
+    for header in EARLIER_HEADERS {
+      assert!(is_written_by_visr(&format!("{header}\n[meta]\n")));
+      assert_ne!(*header, VISR_HEADER);
+    }
   }
 
   #[test]

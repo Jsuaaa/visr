@@ -3,10 +3,10 @@
 use app_state::graph::{Graph, Spot, Toward, activity, folder_graph, node_label};
 use app_state::{indicator, indicator_word};
 use ui::icons::ICON_GRAPH;
-use ui::tokens::MIN_HIT_HEIGHT;
+use ui::tokens::{MIN_HIT_HEIGHT, PANE_BORDER_WIDTH, PANE_RADIUS, RADIUS_MD};
 use ui::tooltip::tooltip;
 
-use super::panes::{PANE_BUTTON, PANE_TITLE_SIZE, header_left};
+use super::panes::header_left;
 use super::sidebar::{CLOSE_SLOT, indicator_color};
 use super::*;
 
@@ -406,15 +406,8 @@ impl Workspace {
       .as_ref()
       .and_then(|(id, _)| self.layout.folder(*id))
       .map_or_else(|| "Graph".to_string(), |folder| folder.name.clone());
-    let close = div()
-      .id("close-graph")
-      .size(px(PANE_BUTTON))
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded_md()
-      .hover(|button| button.bg(colors.surface_hover))
-      .child(close_icon(colors.text_muted))
+    let close = icon_button("close-graph", colors)
+      .child(icon(ICON_CLOSE, colors.text_muted, IconSize::Small))
       .when(open, |button| {
         button
           .tooltip(tooltip("Close graph", self.shortcut(Action::ToggleGraph)))
@@ -435,7 +428,7 @@ impl Workspace {
       .gap_2()
       .pl(px(header_left(true, hidden)))
       .pr_1()
-      .text_size(px(PANE_TITLE_SIZE))
+      .text_size(px(TEXT_SM))
       .when(open, |header| {
         header.on_mouse_down(MouseButton::Left, on_titlebar_mouse_down)
       })
@@ -522,13 +515,12 @@ impl Workspace {
       .flex()
       .items_center()
       .justify_center()
-      .rounded_md()
-      .text_color(colors.text_muted)
+      .rounded(px(RADIUS_SM))
       .when(shown, |drawn| drawn.bg(colors.surface_active))
       .group_hover("graph-button", |drawn| {
         drawn.bg(colors.surface_hover_strong)
       })
-      .child(glyph_icon(ICON_GRAPH));
+      .child(small_icon(ICON_GRAPH, colors.text_muted, IconSize::Small));
     div()
       .id(SharedString::from(format!("graph-{folder}")))
       .group("graph-button")
@@ -694,7 +686,7 @@ impl Workspace {
         .flex()
         .flex_col()
         .justify_center()
-        .rounded_md()
+        .rounded(px(RADIUS_MD))
         // The selection's thicker border is its cue even when a blocked card keeps its color.
         // The padding gives back the width it takes, so the text doesn't move.
         .map(|card| {

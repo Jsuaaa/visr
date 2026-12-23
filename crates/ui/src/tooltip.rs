@@ -4,15 +4,13 @@
 use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 
 use crate::colors::Colors;
-use crate::tokens::MENU_MAX_WIDTH;
-
-/// The tooltip's text size, smaller than the rows it explains.
-const TOOLTIP_TEXT_SIZE: f32 = 12.0;
+use crate::kbd::Kbd;
+use crate::tokens::{MENU_MAX_WIDTH, RADIUS_MD, TEXT_XS};
 
 /// The view a hovered element shows: its text and, after it, the configured shortcut.
 struct Tooltip {
   text: SharedString,
-  shortcut: Option<String>,
+  shortcut: Option<Vec<String>>,
 }
 
 impl Render for Tooltip {
@@ -26,20 +24,15 @@ impl Render for Tooltip {
       .gap_2()
       .px_2()
       .py_1()
-      .rounded_md()
+      .rounded(px(RADIUS_MD))
       .border_1()
       .border_color(colors.border)
       .bg(colors.surface_raised)
       .shadow_lg()
-      .text_size(px(TOOLTIP_TEXT_SIZE))
+      .text_size(px(TEXT_XS))
       .text_color(colors.text)
       .child(self.text.clone())
-      .children(self.shortcut.clone().map(|shortcut| {
-        div()
-          .flex_none()
-          .text_color(colors.text_muted)
-          .child(shortcut)
-      }))
+      .children(self.shortcut.clone().map(Kbd::new))
   }
 }
 
@@ -47,7 +40,7 @@ impl Render for Tooltip {
 /// shortcut after it.
 pub fn tooltip(
   text: impl Into<SharedString>,
-  shortcut: Option<String>,
+  shortcut: Option<Vec<String>>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
   let text = text.into();
   move |_window, cx| {

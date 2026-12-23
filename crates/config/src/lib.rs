@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 mod edit;
 
-pub use edit::{set_font, set_keys, set_theme, set_ui_font, set_wallpaper, set_window};
+pub use edit::{set_font, set_keys, set_theme_choices, set_ui_font, set_wallpaper, set_window};
 
 const COMMON_DEFAULTS: &str = include_str!("../defaults/common.toml");
 #[cfg(target_os = "macos")]
@@ -39,6 +39,8 @@ pub struct Config {
   /// The family the rest of the app is drawn in, from `ui_font`. `None` uses the system's.
   pub ui_font: Option<String>,
   pub theme: ThemeChoice,
+  /// The legacy name and warning, retained so Reload theme can retry it.
+  unresolved_theme: Option<(String, String)>,
   pub keys: Keymap,
   /// The image drawn behind the window, when `config.toml` has a `[wallpaper]` table.
   pub wallpaper: Option<Wallpaper>,
@@ -48,13 +50,47 @@ pub struct Config {
   pub messages: Vec<String>,
 }
 
-/// Which theme the user asked for.
+/// The name of the theme for each system appearance. Visr always follows the system between them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ThemeChoice {
-  /// No `theme` line: follow the system appearance.
-  System,
-  /// The theme named in `config.toml`, whatever the system appearance is.
-  Named(String),
+pub struct ThemeChoice {
+  pub dark: String,
+  pub light: String,
+}
+
+impl Default for ThemeChoice {
+  fn default() -> Self {
+    Self {
+      dark: default_name(Appearance::Dark).to_string(),
+      light: default_name(Appearance::Light).to_string(),
+    }
+  }
+}
+
+impl ThemeChoice {
+  /// The theme to use while the system is `appearance`.
+  pub fn name(&self, appearance: Appearance) -> &str {
+    match appearance {
+      Appearance::Dark => &self.dark,
+      Appearance::Light => &self.light,
+    }
+  }
+
+  /// The same choice with `name` for `appearance`.
+  pub fn with(mut self, appearance: Appearance, name: &str) -> Self {
+    match appearance {
+      Appearance::Dark => self.dark = name.to_string(),
+      Appearance::Light => self.light = name.to_string(),
+    }
+    self
+  }
+}
+
+/// The built-in theme an appearance starts with.
+pub fn default_name(appearance: Appearance) -> &'static str {
+  match appearance {
+    Appearance::Dark => "default",
+    Appearance::Light => "default_light",
+  }
 }
 
 /// The terminal font. Sizes are in logical pixels.
@@ -170,13 +206,21 @@ struct RawWallpaper {
   dim: Option<f32>,
 }
 
+/// The `[theme]` table as written; a missing key is the default.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawThemes {
+  dark: Option<String>,
+  light: Option<String>,
+}
+
 /// The merged TOML as read, before bindings are checked.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
   font: FontConfig,
   ui_font: Option<String>,
-  theme: Option<String>,
+  theme: Option<RawThemes>,
   keys: BTreeMap<String, String>,
   wallpaper: Option<RawWallpaper>,
   window: Option<RawWindow>,
@@ -191,6 +235,11 @@ impl Config {
   /// The defaults with the user's TOML on top.
   fn parse(user: &str) -> Result<Self, ConfigError> {
     let mut user_table = parse_table(user)?;
+    // One theme, as earlier versions wrote it, is `load`'s to place: which appearance it is for is
+    // in the theme's own file.
+    if user_table.get("theme").is_some_and(Value::is_str) {
+      user_table.remove("theme");
+    }
     // Removed before the merge so a value of any type can't fail the parse, and noted for the
     // message.
     let quit_ignored = match user_table.get_mut("keys").and_then(Value::as_table_mut) {
@@ -244,10 +293,16 @@ impl Config {
         blur: raw.blur.unwrap_or(false),
       }
     });
+    let mut theme = ThemeChoice::default();
+    if let Some(raw) = raw.theme {
+      theme.dark = raw.dark.unwrap_or(theme.dark);
+      theme.light = raw.light.unwrap_or(theme.light);
+    }
     Ok(Self {
       font: raw.font,
       ui_font: raw.ui_font.filter(|family| !family.is_empty()),
-      theme: raw.theme.map_or(ThemeChoice::System, ThemeChoice::Named),
+      theme,
+      unresolved_theme: None,
       keys,
       wallpaper,
       window,
@@ -266,12 +321,50 @@ impl Config {
         for message in &mut config.messages {
           *message = format!("In {}, {message}", path.display());
         }
+        if let Some(name) = single_theme(&text) {
+          config.use_single_theme(&name, &path.with_file_name("themes"));
+        }
         config
       }),
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::defaults()),
       Err(error) => Err(ConfigError(format!("{}: {error}", path.display()))),
     }
   }
+
+  /// Uses the one theme an earlier version's file names for its own appearance, with the default
+  /// for the other. One that can't be used leaves both defaults and a message.
+  fn use_single_theme(&mut self, name: &str, themes_dir: &Path) {
+    match LoadedTheme::find(name, themes_dir) {
+      Ok(loaded) => self.theme = ThemeChoice::default().with(loaded.theme.appearance, name),
+      Err(message) => {
+        self.messages.push(message.clone());
+        self.unresolved_theme = Some((name.to_owned(), message));
+      }
+    }
+  }
+
+  /// Retries a legacy file that could not be placed in either appearance on load.
+  pub fn retry_legacy_theme(&mut self, themes_dir: &Path) -> bool {
+    let Some((name, message)) = self.unresolved_theme.take() else {
+      return false;
+    };
+    self.messages.retain(|entry| entry != &message);
+    self.use_single_theme(&name, themes_dir);
+    self.unresolved_theme.is_none()
+  }
+
+  /// An explicit selection supersedes any missing legacy theme.
+  pub fn discard_legacy_theme(&mut self) {
+    if let Some((_, message)) = self.unresolved_theme.take() {
+      self.messages.retain(|entry| entry != &message);
+    }
+  }
+}
+
+/// The theme of a file that names only one, as in `theme = "nord"`.
+fn single_theme(text: &str) -> Option<String> {
+  let table = parse_table(text).ok()?;
+  Some(table.get("theme")?.as_str()?.to_string())
 }
 
 /// `VISR_CONFIG`, else `~/.config/visr/config.toml`, or `%APPDATA%\visr\config.toml` on Windows.
@@ -330,61 +423,62 @@ pub struct LoadedTheme {
 }
 
 impl LoadedTheme {
-  /// Reads the theme `choice` asks for. `system` picks the built-in one for `ThemeChoice::System`.
-  ///
-  /// A named theme is looked up in `themes_dir` first, then among the built-ins. One that is
-  /// missing or can't be parsed gives `default` and a message. Reads a file, so keep it off the
-  /// render path.
+  /// Reads the theme `choice` has for the `system` appearance. One that is missing, can't be parsed
+  /// or is made for the other appearance gives the default and a message. Reads a file, so keep it
+  /// off the render path.
   pub fn load(choice: &ThemeChoice, system: Appearance, themes_dir: &Path) -> Self {
-    match choice {
-      ThemeChoice::System => Self::from_builtin(system),
-      ThemeChoice::Named(name) => Self::named(name, themes_dir),
-    }
+    let name = choice.name(system);
+    let found = Self::find(name, themes_dir).and_then(|loaded| {
+      if loaded.theme.appearance == system {
+        return Ok(loaded);
+      }
+      let (is, slot) = match system {
+        Appearance::Dark => ("light", "dark"),
+        Appearance::Light => ("dark", "light"),
+      };
+      Err(format!(
+        "`{name}` is a {is} theme, so it can't be the {slot} one. Using the default theme."
+      ))
+    });
+    found.unwrap_or_else(|message| {
+      let source = format!("the built-in theme `{}`", default_name(system));
+      let mut loaded = Self::from_parsed(theme::default_theme(system), &source);
+      loaded.messages.insert(0, message);
+      loaded
+    })
   }
 
-  fn named(name: &str, themes_dir: &Path) -> Self {
-    let path = themes_dir.join(format!("{name}.toml"));
+  /// Reads the theme called `name`: from `themes_dir` first, then among the built-ins. The error
+  /// is a message that says why there is none.
+  pub fn find(name: &str, themes_dir: &Path) -> Result<Self, String> {
+    let missing = || {
+      format!(
+        "There is no theme called `{name}`: add it to {} or pick a built-in one. \
+         Using the default theme.",
+        themes_dir.display()
+      )
+    };
     let is_unusable_name = name.is_empty() || name.contains(['/', '\\']) || name.contains("..");
     if is_unusable_name {
-      return Self::missing(name, themes_dir);
+      return Err(missing());
     }
+    let path = themes_dir.join(format!("{name}.toml"));
     match std::fs::read_to_string(&path) {
       Ok(text) => match theme::parse(&text) {
-        Ok(parsed) => Self::from_parsed(parsed, &path.display().to_string()),
-        Err(error) => Self::fallback(format!(
+        Ok(parsed) => Ok(Self::from_parsed(parsed, &path.display().to_string())),
+        Err(error) => Err(format!(
           "The theme file {} is not valid TOML. Using the default theme.\n{error}",
           path.display()
         )),
       },
-      Err(error) if error.kind() == std::io::ErrorKind::NotFound => match theme::builtin(name) {
-        Some(parsed) => Self::from_parsed(parsed, &format!("the built-in theme `{name}`")),
-        None => Self::missing(name, themes_dir),
-      },
-      Err(error) => Self::fallback(format!(
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => theme::builtin(name)
+        .map(|parsed| Self::from_parsed(parsed, &format!("the built-in theme `{name}`")))
+        .ok_or_else(missing),
+      Err(error) => Err(format!(
         "The theme file {} can't be opened: {error}. Using the default theme.",
         path.display()
       )),
     }
-  }
-
-  fn missing(name: &str, themes_dir: &Path) -> Self {
-    Self::fallback(format!(
-      "There is no theme called `{name}`: add it to {} or pick a built-in one. \
-       Using the default theme.",
-      themes_dir.display()
-    ))
-  }
-
-  /// A built-in theme, with its issues named after its own file.
-  fn from_builtin(appearance: Appearance) -> Self {
-    let name = match appearance {
-      Appearance::Dark => "default",
-      Appearance::Light => "default_light",
-    };
-    Self::from_parsed(
-      theme::default_theme(appearance),
-      &format!("the built-in theme `{name}`"),
-    )
   }
 
   fn from_parsed(parsed: theme::ParsedTheme, source: &str) -> Self {
@@ -397,12 +491,6 @@ impl LoadedTheme {
       theme: parsed.theme,
       messages,
     }
-  }
-
-  fn fallback(message: String) -> Self {
-    let mut loaded = Self::from_builtin(Appearance::Dark);
-    loaded.messages.insert(0, message);
-    loaded
   }
 }
 
@@ -453,8 +541,15 @@ impl KeyPress {
     text
   }
 
-  /// How menus write the shortcut on this platform: `⌥⌘W` on macOS, `Alt+Win+W` elsewhere.
+  /// The shortcut in one piece of text for this platform: `⌥⌘W` on macOS, `Alt+Win+W` elsewhere.
   pub fn label(&self) -> String {
+    let separator = if cfg!(target_os = "macos") { "" } else { "+" };
+    self.keys().join(separator)
+  }
+
+  /// Each key of the shortcut as this platform writes it: `⌥`, `⌘` and `W` on macOS, `Alt`, `Win`
+  /// and `W` elsewhere.
+  pub fn keys(&self) -> Vec<String> {
     let mac = cfg!(target_os = "macos");
     let key = match (self.key.as_str(), mac) {
       ("up", true) => "↑".to_string(),
@@ -476,15 +571,12 @@ impl KeyPress {
       (self.shift, "⇧", "Shift"),
       (self.platform, "⌘", "Win"),
     ];
-    let held = modifiers
+    modifiers
       .iter()
       .filter(|(held, _, _)| *held)
-      .map(|(_, symbol, word)| if mac { *symbol } else { *word });
-    if mac {
-      held.chain([key.as_str()]).collect()
-    } else {
-      held.chain([key.as_str()]).collect::<Vec<_>>().join("+")
-    }
+      .map(|(_, symbol, word)| if mac { *symbol } else { *word }.to_string())
+      .chain([key])
+      .collect()
   }
 }
 
@@ -813,6 +905,65 @@ mod tests {
         .iter()
         .all(|built_in| names.iter().any(|n| n == built_in))
     );
+  }
+
+  #[test]
+  fn a_theme_that_cant_be_used_gives_the_default_with_a_message() {
+    let nowhere = Path::new("/definitely/not/here");
+    let gone = ThemeChoice {
+      dark: "midnight".into(),
+      light: "midnight".into(),
+    };
+    let swapped = ThemeChoice {
+      dark: "github_light".into(),
+      light: "nord".into(),
+    };
+    for choice in [gone, swapped] {
+      for system in [Appearance::Dark, Appearance::Light] {
+        let loaded = LoadedTheme::load(&choice, system, nowhere);
+        assert_eq!(loaded.theme, theme::default_theme(system).theme);
+        assert_eq!(loaded.messages.len(), 1);
+      }
+    }
+  }
+
+  #[test]
+  fn a_theme_is_chosen_for_each_appearance() {
+    let theme = |text| Config::parse(text).expect("valid").theme;
+    assert_eq!(theme(""), ThemeChoice::default());
+    assert_eq!(
+      theme("[theme]\ndark = \"nord\"\n"),
+      ThemeChoice::default().with(Appearance::Dark, "nord")
+    );
+    assert!(Config::parse("[theme]\ndusk = \"nord\"\n").is_err());
+  }
+
+  #[test]
+  fn an_earlier_files_one_theme_goes_to_its_own_appearance() {
+    let dir = std::env::temp_dir().join(format!("visr-config-one-theme-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("themes")).expect("temp dir");
+    let mine = "[meta]\nname = \"Mine\"\nappearance = \"light\"\n";
+    std::fs::write(dir.join("themes/mine.toml"), mine).expect("write");
+    let path = dir.join("config.toml");
+    let load = |name: &str| {
+      std::fs::write(&path, format!("theme = \"{name}\"\n")).expect("write");
+      Config::load(&path).expect("valid")
+    };
+    let default = ThemeChoice::default();
+    let nord = default.clone().with(Appearance::Dark, "nord");
+    assert_eq!(load("nord").theme, nord);
+    let light = default.clone().with(Appearance::Light, "mine");
+    assert_eq!(load("mine").theme, light);
+    let mut gone = load("missing");
+    let themes = dir.join("themes");
+    assert_eq!(gone.theme, default);
+    assert_eq!(gone.messages.len(), 1);
+    assert!(!gone.retry_legacy_theme(&themes));
+    std::fs::write(themes.join("missing.toml"), mine).expect("repair theme");
+    assert!(gone.retry_legacy_theme(&themes));
+    assert!(gone.messages.is_empty());
+    assert_eq!(gone.theme, default.with(Appearance::Light, "missing"));
+    std::fs::remove_dir_all(&dir).expect("cleanup");
   }
 
   #[test]

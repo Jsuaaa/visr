@@ -17,17 +17,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dragged to widen it further, or double-clicked to reset it
 - Make the window see-through with a background opacity and an optional blur, from Settings or a `[window]` table in `config.toml`; the sidebar stays more opaque than the terminals in a see-through window
 - Check for a newer herdr-core and install it from the new Updates section in Settings; your terminals keep running through the update
+- See Visr's own version in the Updates section of Settings, with a link to its releases
+- Put a whole section of Settings (Appearance, Font or Keyboard) back to its defaults with Reset; Visr asks first
 - See every shortcut and its default in the new Keyboard section of Settings, search them, change one by pressing the new keys or remove it with Backspace; Visr asks before taking a shortcut another action uses
 - Pick the terminal font's family and style (its weight) from lists, and set its size and line height, from the new Font section in Settings, or go back to the default; `weight` under `[font]` in `config.toml` sets the style too
 - Draw the rest of the app in a font of your own, picked in Settings → Font → Interface or set with `ui_font` in `config.toml`
 - Visr looks for a newer herdr-core when it opens and points to it with a dot on the toolbar's menu button and an Update herdr-core item
+- Ten well-known themes built in: Ayu, Catppuccin Mocha, Dracula, Gruvbox, Nord, One Dark, Rosé Pine and Tokyo Night (dark), and Catppuccin Latte and GitHub Light (light)
 
 ### Changed
 
+- Use Solar Linear icons for interface controls and Settings sections while keeping file icons and editor logos
+- **Breaking:** Visr always follows the system, with a theme you pick for dark and another for light, in Settings or as `dark` and `light` in a `[theme]` table in `config.toml`; an earlier `theme = "…"` line is used only while the system has that theme's appearance
+- Dark and light each have a Custom theme of their own
+- A theme that is missing or can't be read falls back to the default for the system's appearance
+- Themes in Settings preview their colors in cards that use their own accent for the outline and shrink slightly while pressed
 - Settings fades in when it opens on macOS, unless the system reduces motion
+- A new look for the whole app, after Cloudflare's Kumo: denser lists, thin edges, and blue only for the main action; Settings groups its options in cards, and menus ease out when they close, unless the system reduces motion
+- About Visr shows the app's icon over its versions, with a link to the source code
+- Shortcuts are drawn as keys in menus, in the Keyboard section of Settings and where no terminal is open
+- The ring around a control shows only when you reach it with the keyboard, except on text fields and lists
+- `default` and `default_light` have new neutral colors with a blue accent, in the terminals too
+- **Breaking:** themes have three new colors, `surface_input`, `border_input` and `button_primary_text`, `surface_sunken` is now the page behind the cards in Settings, and an error's text is `status_blocked` over `surface_error`; a theme that sets `button_primary` should set `button_primary_text` too, or its button labels take the default's color
+
+### Removed
+
+- **Breaking:** the `midnight`, `ember`, `paper` and `mist` themes; a `config.toml` that names one shows the default that matches the system until you pick another
 
 ### Fixed
 
+- Changing the dark or light theme keeps the other choice, and editing Custom preserves colors reloaded from disk
+- A wallpaper is one picture across all the panes of a split, instead of repeating in each
+- The screen that installs herdr-core switches between dark and light with the system, as the rest of the app does
 - Closing a split no longer jumps at the end: the pane that stays grows smoothly to its full size
 - Panes keep the same margin from the sidebar as from the side panel and the window's edges
 
