@@ -207,12 +207,12 @@ impl Workspace {
     // would never stop.
     if self.layout != before {
       self.changed(window, cx);
-    } else if reattach {
-      self.refresh_graph(window, cx);
-      self.sync_panes(window, cx);
-      cx.notify();
     } else {
+      let graph_was_open = self.graph_open();
       self.refresh_graph(window, cx);
+      if reattach || (graph_was_open && !self.graph_open()) {
+        self.sync_panes(window, cx);
+      }
       cx.notify();
     }
   }

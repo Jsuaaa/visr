@@ -3,7 +3,7 @@
 
 use gpui::{Bounds, Pixels, Point, Size, point, px};
 
-/// How small and how big the graph can be drawn.
+/// The manual zoom limits; fitting can go smaller.
 const ZOOM_RANGE: (f32, f32) = (0.25, 2.0);
 /// How much a press on a zoom button, or its key, changes the size.
 pub(super) const ZOOM_STEP: f32 = 1.2;
@@ -31,10 +31,14 @@ impl Default for Camera {
 impl Camera {
   /// Shows all of `content` in an area of `area`, centered and never above full size.
   pub(super) fn fitted(content: Bounds<Pixels>, area: Size<Pixels>) -> Self {
-    let ratio = |room: Pixels, needed: Pixels| (room - px(2.0 * FIT_MARGIN)) / needed.max(px(1.0));
+    let ratio = |room: Pixels, needed: Pixels| {
+      let room = room.max(px(1.0));
+      let margin = px(FIT_MARGIN).min(room / 4.0);
+      (room - 2.0 * margin) / needed.max(px(1.0))
+    };
     let zoom = ratio(area.width, content.size.width)
       .min(ratio(area.height, content.size.height))
-      .clamp(ZOOM_RANGE.0, 1.0);
+      .min(1.0);
     let middle = content.center();
     Self {
       zoom,
@@ -44,7 +48,11 @@ impl Camera {
 
   /// Makes the graph `factor` times as big, keeping what is at `anchor` on screen in its place.
   pub(super) fn zoomed(self, factor: f32, anchor: Point<Pixels>) -> Self {
-    let zoom = (self.zoom * factor).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+    // A fitted zoom below the manual limit can increase, but zooming out must not snap it up.
+    let zoom = (self.zoom * factor).clamp(ZOOM_RANGE.0.min(self.zoom), ZOOM_RANGE.1);
+    if zoom == self.zoom {
+      return self;
+    }
     let change = zoom / self.zoom;
     let kept = |anchor: Pixels, pan: Pixels| anchor - (anchor - pan) * change;
     Self {
@@ -112,6 +120,25 @@ mod tests {
     assert_eq!(camera.zoom, 0.5);
     assert_eq!(on_screen(camera, -200.0, 50.0), (-376.0, 0.0));
     assert_eq!(on_screen(camera, 1304.0, 50.0), (376.0, 0.0));
+  }
+
+  #[test]
+  fn fit_can_go_below_the_manual_zoom_limit() {
+    let content = bounds(0.0, 0.0, 3224.0, 56.0);
+    let camera = Camera::fitted(content, size(px(800.0), px(600.0)));
+    assert_eq!(camera.zoom, 752.0 / 3224.0);
+    assert!(camera.zoom < ZOOM_RANGE.0);
+  }
+
+  #[test]
+  fn zooming_out_below_the_manual_limit_does_not_zoom_in() {
+    let camera = Camera::fitted(bounds(0.0, 0.0, 7520.0, 56.0), size(px(800.0), px(600.0)));
+    let anchor = point(px(50.0), px(20.0));
+    assert_eq!(camera.zoomed(1.0 / ZOOM_STEP, anchor), camera);
+    assert_eq!(
+      camera.zoomed(ZOOM_STEP, anchor).zoom,
+      camera.zoom * ZOOM_STEP
+    );
   }
 
   #[test]

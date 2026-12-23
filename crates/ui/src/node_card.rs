@@ -33,6 +33,8 @@ pub struct NodeCard {
   /// `None` for a program that reports no status.
   pub status: Option<StatusMark>,
   pub selected: bool,
+  /// Whether the card takes the pointer or is only drawn during a fade.
+  pub interactive: bool,
   /// Whether a click on it opens something.
   pub opens: bool,
   /// How big it is drawn: 1 is full size.
@@ -108,7 +110,7 @@ pub fn node_card(
     .bg(colors.surface_raised)
     .shadow_xs()
     .text_color(colors.text)
-    .map(|node| {
+    .when(card.interactive, |node| {
       if card.opens {
         node
           .cursor_pointer()
@@ -136,9 +138,11 @@ pub fn node_card(
     )
     .child(tile)
     .child(text)
-    .children(
-      card
-        .status
-        .map(|status| status_icon(status, STATUS_SIZE * zoom, colors)),
+    .child(
+      div().size(scaled(STATUS_SIZE)).flex_none().children(
+        card
+          .status
+          .map(|status| status_icon(status, STATUS_SIZE * zoom, colors)),
+      ),
     )
 }

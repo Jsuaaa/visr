@@ -158,6 +158,24 @@ fn an_agent_that_closes_leaves_the_graph() {
 }
 
 #[test]
+fn a_failed_terminal_does_not_bring_its_children_into_a_graph() {
+  let (items, mut terminals) = base();
+  started(&mut terminals, "t4", "t1");
+  started(&mut terminals, "t5", "t4");
+  let failed = terminal(&mut terminals, "t4");
+  failed.state = TerminalState::Finished;
+  failed.exit_code = Some(1);
+  assert!(graph_of(&items, &terminals).spot("t5").is_none());
+
+  // Failed terminals can still have a sidebar row of their own.
+  let failed = terminal(&mut terminals, "t1");
+  failed.state = TerminalState::Finished;
+  failed.exit_code = Some(1);
+  started(&mut terminals, "t5", "t1");
+  assert!(graph_of(&items, &terminals).spot("t5").is_none());
+}
+
+#[test]
 fn a_subagent_that_returns_to_a_shell_leaves_the_graph() {
   let (items, mut terminals) = base();
   started(&mut terminals, "t4", "t1");

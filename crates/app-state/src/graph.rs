@@ -79,7 +79,7 @@ pub fn graph(
   let mut order: Vec<&str> = Vec::new();
   let mut seen: HashSet<&str> = HashSet::new();
   let members = rows.iter().flat_map(|entry| entry.terminals());
-  for member in members {
+  for member in members.filter_map(|address| terminals.get(address)) {
     walk(member, terminals, &mut seen, &mut order);
   }
 
@@ -206,24 +206,27 @@ pub fn activity(terminal: &Terminal) -> Option<&str> {
     .find(|text| !text.is_empty())
 }
 
-/// Visits `address`, then the subagents it started, by address, each once.
+/// Visits a live terminal, then the subagents it started, by address, each once.
 fn walk<'a>(
-  address: &'a str,
+  terminal: &'a Terminal,
   terminals: &'a Terminals,
   seen: &mut HashSet<&'a str>,
   order: &mut Vec<&'a str>,
 ) {
-  if !seen.insert(address) {
+  let address = terminal.address.as_str();
+  if terminal.state != TerminalState::Live
+    || terminals.is_leaving(terminal)
+    || !seen.insert(address)
+  {
     return;
   }
   order.push(address);
-  let mut children: Vec<&str> = terminals
+  let mut children: Vec<&Terminal> = terminals
     .list()
     .iter()
-    .filter(|child| child.parent.as_deref() == Some(address) && !terminals.is_leaving(child))
-    .map(|child| child.address.as_str())
+    .filter(|child| child.parent.as_deref() == Some(address))
     .collect();
-  children.sort_unstable();
+  children.sort_unstable_by_key(|child| child.address.as_str());
   for child in children {
     walk(child, terminals, seen, order);
   }

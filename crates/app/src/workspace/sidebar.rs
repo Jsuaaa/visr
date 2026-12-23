@@ -363,13 +363,15 @@ impl Workspace {
         .or_else(|| add_button.take())
         .unwrap_or_else(|| close_slot.into_any_element()),
     };
-    let blocked = blocked.map(|count| {
+    let blocked = matches!(key, SidebarKey::Folder(_)).then(|| {
       div()
+        .w(px(SIDEBAR_ACTION_SIZE))
         .flex_none()
+        .text_right()
         .text_size(px(TEXT_XS))
         .font_weight(FontWeight::BOLD)
         .text_color(colors.status_blocked)
-        .child(count)
+        .children(blocked)
     });
     list_row(SharedString::from(id), RowSize::Regular, is_active, colors)
       .mx_2()
@@ -619,6 +621,7 @@ impl Workspace {
           .child(format!("+ {name}"))
           .on_click(cx.listener(move |workspace, _, window, cx| {
             if workspace.open_tab(vec![name.clone()], None, cx) {
+              workspace.close_graph();
               workspace.changed(window, cx);
             }
           }))
@@ -629,40 +632,51 @@ impl Workspace {
     let mut lines = Vec::new();
     for item in items {
       match item {
-        SidebarItem::Row(entry) => lines.extend(self.render_entry(entry, false, now, cx)),
+        SidebarItem::Row(entry) => {
+          if let Some((line, _)) = self.render_entry(entry, false, now, cx) {
+            lines.push(line);
+          }
+        }
         SidebarItem::Folder(folder) => {
           let key = SidebarKey::Folder(folder.id);
           let line = self.render_folder_row(folder, cx);
+          let (line, _) = self.grow_in(&key, line, now);
           let motion = self.folder_motion.get(&folder.id);
           let expanded = motion.map_or(f32::from(!folder.collapsed), |tween| tween.value(now));
           if expanded <= 0.0 {
-            lines.push(self.grow_in(&key, line, now));
+            lines.push(line);
             continue;
           }
           let moving = motion.is_some_and(|tween| !tween.done(now));
-          let mut children = Vec::new();
-          if folder.rows.is_empty() {
-            children.push(self.grow_in(&key, self.no_sessions(folder.id, cx), now));
-          }
-          for entry in &folder.rows {
-            children.extend(self.render_entry(entry, true, now, cx));
-          }
-          let height =
-            ROW_HEIGHT * children.len() as f32 + LINE_GAP * children.len().saturating_sub(1) as f32;
+          let children: Vec<_> = if folder.rows.is_empty() {
+            vec![self.grow_in(&key, self.no_sessions(folder.id, cx), now)]
+          } else {
+            folder
+              .rows
+              .iter()
+              .filter_map(|entry| self.render_entry(entry, true, now, cx))
+              .collect()
+          };
           let contents = div()
             .flex()
             .flex_col()
             .gap(px(LINE_GAP))
             .overflow_hidden()
-            .when(moving, |contents| contents.h(px(height * expanded)))
-            .children(children);
+            .when(moving, |contents| {
+              // Clip the current child heights so the end of the folder tween does not jump
+              // when a child is still growing.
+              let height = children.iter().map(|(_, height)| height).sum::<f32>()
+                + LINE_GAP * children.len().saturating_sub(1) as f32;
+              contents.h(px(height * expanded))
+            })
+            .children(children.into_iter().map(|(line, _)| line));
           lines.push(
             div()
               .flex_none()
               .flex()
               .flex_col()
               .gap(px(LINE_GAP * expanded))
-              .child(self.grow_in(&key, line, now))
+              .child(line)
               .child(contents)
               .into_any_element(),
           );
@@ -747,15 +761,15 @@ impl Workspace {
       )
   }
 
-  /// A tab's or a loose terminal's row, growing in while new; `None` for a loose terminal the
-  /// core no longer has.
+  /// A tab's or a loose terminal's row and its animated height; `None` for a loose terminal
+  /// the core no longer has.
   fn render_entry(
     &self,
     entry: &Entry,
     in_folder: bool,
     now: Instant,
     cx: &mut Context<Self>,
-  ) -> Option<AnyElement> {
+  ) -> Option<(AnyElement, f32)> {
     let row = match entry {
       Entry::Tab { index, .. } => self.render_tab_row(entry, *index, in_folder, cx),
       Entry::Loose(address) => {
@@ -767,18 +781,20 @@ impl Workspace {
   }
 
   /// A line new on the sidebar grows to its height and fades in.
-  fn grow_in(&self, key: &SidebarKey, line: AnyElement, now: Instant) -> AnyElement {
+  fn grow_in(&self, key: &SidebarKey, line: AnyElement, now: Instant) -> (AnyElement, f32) {
     let grown = self
       .row_motion
       .get(key)
       .map_or(1.0, |tween| tween.value(now));
-    div()
+    let height = ROW_HEIGHT * grown;
+    let line = div()
       .flex_none()
-      .h(px(ROW_HEIGHT * grown))
+      .h(px(height))
       .opacity(grown)
       .overflow_hidden()
       .child(line)
-      .into_any_element()
+      .into_any_element();
+    (line, height)
   }
 
   /// What an open folder with no rows shows under its name. It isn't a row, so it has no hover

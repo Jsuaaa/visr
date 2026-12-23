@@ -55,20 +55,12 @@ impl Workspace {
     .absolute()
     .inset_0()
     .size_full();
-    let middle = graph_size(
-      graph,
-      self
-        .graph
-        .as_ref()
-        .map_or(NODE_WIDTH, |view| view.card_width),
-    )
-    .center();
     let cards: Vec<AnyElement> = graph
       .nodes()
       .filter_map(|address| {
         let bounds = self.card_bounds(graph, address)?;
         let at = on_screen(bounds.origin);
-        let card = self.graph_card(graph, address, bounds.origin + middle, items, zoom, cx);
+        let card = self.graph_card(graph, address, bounds.origin, items, zoom, cx);
         Some(card.absolute().left(at.x).top(at.y).into_any_element())
       })
       .collect();
@@ -126,12 +118,7 @@ impl Workspace {
       .into_iter()
       .chain(terminal.and_then(activity))
       .collect();
-    let hint: Vec<&str> = status
-      .map(StatusMark::label)
-      .into_iter()
-      .chain(details.iter().copied())
-      .collect();
-    let hint = (!hint.is_empty()).then(|| hint.join(" · "));
+    let open = self.graph_open();
     let selected = self
       .graph
       .as_ref()
@@ -142,54 +129,65 @@ impl Workspace {
       details: (!details.is_empty()).then(|| details.join(" · ").into()),
       status,
       selected: selected == Some(address),
+      interactive: open,
       opens: terminal.is_some_and(|terminal| terminal.state == TerminalState::Live),
       zoom,
     };
-    let owned = address.to_string();
-    let edge_owner = owned.clone();
-    // Its line shows on hover, as the sidebar's edge does.
-    let resize = div()
-      .id(SharedString::from(format!("graph-node-edge-{address}")))
-      .group("graph-node-edge")
-      .absolute()
-      .top_0()
-      .right(px(-RESIZE_STRIP / 2.0))
-      .h_full()
-      .w(px(RESIZE_STRIP))
-      .flex()
-      .justify_center()
-      .cursor_col_resize()
-      .on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-          cx.stop_propagation();
-          workspace.press_card_edge(&edge_owner, event);
-          cx.notify();
-        }),
-      )
-      .child(
-        div()
-          .w(px(2.0))
-          .h_full()
-          .group_hover("graph-node-edge", |line| line.bg(colors.border_focused)),
-      );
     node_card(
       SharedString::from(format!("graph-node-{address}")),
       card,
       self.card_width(address),
       colors,
     )
-    // Every card moves; a live one also opens on a press that doesn't move it.
-    .on_mouse_down(
-      MouseButton::Left,
-      cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-        cx.stop_propagation();
-        workspace.press_card(&owned, event.position, origin);
-        cx.notify();
-      }),
-    )
-    // The status in words, and the details in full: GPUI can't tell whether the line was cut.
-    .when_some(hint, |card, hint| card.tooltip(tooltip(hint, None)))
-    .child(resize)
+    .when(open, |card| {
+      let owned = address.to_string();
+      let edge_owner = owned.clone();
+      // Its line shows on hover, as the sidebar's edge does.
+      let resize = div()
+        .id(SharedString::from(format!("graph-node-edge-{address}")))
+        .group("graph-node-edge")
+        .absolute()
+        .top_0()
+        .right(px(-RESIZE_STRIP / 2.0))
+        .h_full()
+        .w(px(RESIZE_STRIP))
+        .flex()
+        .justify_center()
+        .cursor_col_resize()
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            workspace.press_card_edge(&edge_owner, event);
+            cx.notify();
+          }),
+        )
+        .child(
+          div()
+            .w(px(2.0))
+            .h_full()
+            .group_hover("graph-node-edge", |line| line.bg(colors.border_focused)),
+        );
+      // The status in words, and the details in full: GPUI can't tell whether the line was cut.
+      let hint: Vec<&str> = status
+        .map(StatusMark::label)
+        .into_iter()
+        .chain(details.iter().copied())
+        .collect();
+      card
+        // Every card moves; a live one also opens on a press that doesn't move it.
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            workspace.press_card(&owned, event.position, origin);
+            cx.notify();
+          }),
+        )
+        .when(!hint.is_empty(), |card| {
+          card.tooltip(tooltip(hint.join(" · "), None))
+        })
+        .child(resize)
+    })
   }
 }

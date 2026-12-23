@@ -1,8 +1,8 @@
 //! A folder's agents, or a single session's, drawn as a graph in place of the panes.
 
-use app_state::graph::{self, Graph, Spot, Toward, activity, node_label};
+use app_state::graph::{self, Graph, Toward, activity, node_label};
 use app_state::indicator;
-use gpui::{PinchEvent, Size, TextRun, size};
+use gpui::{PinchEvent, TextRun, size};
 use ui::button::{IconButtonStyle, icon_button_with_style};
 use ui::icons::{ICON_ADD, ICON_GRAPH, ICON_REMOVE};
 use ui::node_card::{
@@ -196,6 +196,7 @@ impl Workspace {
       return;
     };
     view.open = false;
+    view.drag = None;
     view.fade = view.fade.retarget(0.0, Instant::now(), motion::duration());
   }
 
@@ -271,13 +272,14 @@ impl Workspace {
   /// Where a card is from the graph's middle, at full size.
   fn card_bounds(&self, graph: &Graph, address: &str) -> Option<Bounds<Pixels>> {
     let fitted = self.graph.as_ref()?.card_width;
-    let middle = graph_size(graph, fitted).center();
-    let at = match self.graph_moved.get(address) {
-      Some(moved) => *moved,
-      None => node_origin(graph, graph.spot(address)?, fitted),
-    };
+    let at = card_origin(
+      graph,
+      address,
+      fitted,
+      self.graph_moved.get(address).copied(),
+    )?;
     let card = size(px(self.card_width(address)), px(NODE_HEIGHT));
-    Some(Bounds::new(at - middle, card))
+    Some(Bounds::new(at, card))
   }
 
   /// Moves the camera to show every card.
@@ -474,6 +476,7 @@ impl Workspace {
     let Some(view) = self.graph.as_mut() else {
       return;
     };
+    view.follows = false;
     view.drag = Some(GraphDrag::Resize {
       address: address.to_string(),
       start_x: event.position.x,
@@ -561,7 +564,8 @@ impl Workspace {
       None => None,
     };
     let title = title.unwrap_or_else(|| "Graph".to_string());
-    let close = icon_button("close-graph", colors)
+    let button_style = IconButtonStyle::Titlebar { interactive: open };
+    let close = icon_button_with_style("close-graph", button_style, colors)
       .child(icon(ICON_CLOSE, colors.text_muted, IconSize::Small))
       .when(open, |button| {
         button
@@ -572,11 +576,20 @@ impl Workspace {
             workspace.changed(window, cx);
           }))
       });
-    let zoom_button = |id: &'static str, icon_path, hint, key: &str| {
-      icon_button(id, colors)
+    let zoom_button = |id: &'static str, icon_path, hint, key: &str, factor: Option<f32>| {
+      icon_button_with_style(id, button_style, colors)
         .child(icon(icon_path, colors.text_muted, IconSize::Small))
         .when(open, |button| {
-          button.tooltip(tooltip(hint, Some(vec![key.to_string()])))
+          button
+            .tooltip(tooltip(hint, Some(vec![key.to_string()])))
+            .on_click(cx.listener(move |workspace, _, _, cx| {
+              if let Some(factor) = factor {
+                workspace.zoom_graph(factor, None, cx);
+              } else {
+                workspace.fit_graph();
+                cx.notify();
+              }
+            }))
         })
     };
     let zoom_controls = view.shown.is_some().then(|| {
@@ -585,28 +598,32 @@ impl Workspace {
         .flex_none()
         .items_center()
         .gap_1()
-        .child(
-          zoom_button("graph-zoom-out", ICON_REMOVE, "Zoom out", "-").on_click(
-            cx.listener(|workspace, _, _, cx| workspace.zoom_graph(1.0 / ZOOM_STEP, None, cx)),
-          ),
-        )
+        .child(zoom_button(
+          "graph-zoom-out",
+          ICON_REMOVE,
+          "Zoom out",
+          "-",
+          Some(1.0 / ZOOM_STEP),
+        ))
         .child(
           caption(format!("{:.0}%", view.camera.zoom * 100.0), colors)
             .w(px(ZOOM_LABEL_WIDTH))
             .text_center(),
         )
-        .child(
-          zoom_button("graph-zoom-in", ICON_ADD, "Zoom in", "+")
-            .on_click(cx.listener(|workspace, _, _, cx| workspace.zoom_graph(ZOOM_STEP, None, cx))),
-        )
-        .child(
-          zoom_button("graph-fit", ICON_EXPAND, "Fit to window", "0").on_click(cx.listener(
-            |workspace, _, _, cx| {
-              workspace.fit_graph();
-              cx.notify();
-            },
-          )),
-        )
+        .child(zoom_button(
+          "graph-zoom-in",
+          ICON_ADD,
+          "Zoom in",
+          "+",
+          Some(ZOOM_STEP),
+        ))
+        .child(zoom_button(
+          "graph-fit",
+          ICON_EXPAND,
+          "Fit to window",
+          "0",
+          None,
+        ))
     });
     // With the sidebar hidden, the header sits under the traffic lights and the sidebar toggle,
     // as the top left pane's does.
@@ -637,31 +654,34 @@ impl Workspace {
         .min_h_0()
         .flex()
         .overflow_hidden()
-        .cursor_grab()
-        .on_mouse_down(
-          MouseButton::Left,
-          cx.listener(|workspace, event: &MouseDownEvent, _, _| {
-            if let Some(view) = workspace.graph.as_mut() {
-              view.drag = Some(GraphDrag::Pan {
-                last: event.position,
-              });
-            }
-          }),
-        )
-        .on_scroll(cx.listener(|workspace, event: &ScrollEvent, window, cx| {
-          let delta = event.delta.pixel_delta(window.line_height());
-          if event.modifiers.secondary(cx) {
-            let factor = (f32::from(delta.y) * SCROLL_ZOOM).exp();
-            workspace.zoom_graph(factor, Some(event.position), cx);
-          } else if let Some(view) = workspace.graph.as_mut() {
-            view.camera.pan += delta;
-            view.follows = false;
-            cx.notify();
-          }
-        }))
-        .on_pinch(cx.listener(|workspace, event: &PinchEvent, _, cx| {
-          workspace.zoom_graph(1.0 + event.delta, Some(event.position), cx);
-        }))
+        .when(open, |body| {
+          body
+            .cursor_grab()
+            .on_mouse_down(
+              MouseButton::Left,
+              cx.listener(|workspace, event: &MouseDownEvent, _, _| {
+                if let Some(view) = workspace.graph.as_mut() {
+                  view.drag = Some(GraphDrag::Pan {
+                    last: event.position,
+                  });
+                }
+              }),
+            )
+            .on_scroll(cx.listener(|workspace, event: &ScrollEvent, window, cx| {
+              let delta = event.delta.pixel_delta(window.line_height());
+              if event.modifiers.secondary(cx) {
+                let factor = (f32::from(delta.y) * SCROLL_ZOOM).exp();
+                workspace.zoom_graph(factor, Some(event.position), cx);
+              } else if let Some(view) = workspace.graph.as_mut() {
+                view.camera.pan += delta;
+                view.follows = false;
+                cx.notify();
+              }
+            }))
+            .on_pinch(cx.listener(|workspace, event: &PinchEvent, _, cx| {
+              workspace.zoom_graph(1.0 + event.delta, Some(event.position), cx);
+            }))
+        })
         .relative()
         .child(self.graph_canvas(graph, items, view.camera, cx))
         .into_any_element(),
@@ -756,22 +776,21 @@ fn span(count: usize, size: f32, gap: f32) -> f32 {
   (count * size + (count - 1.0) * gap).max(0.0)
 }
 
-/// The graph's full size, with cards `width` wide: the widest row, every row and the gaps.
-fn graph_size(graph: &Graph, width: f32) -> Size<Pixels> {
-  let widest = graph.rows.iter().map(Vec::len).max().unwrap_or(0);
-  size(
-    px(span(widest, width, COLUMN_GAP)),
-    px(span(graph.rows.len(), NODE_HEIGHT, ROW_GAP)),
-  )
-}
-
-/// Where a node's top left corner sits, with cards `width` wide. Each row is centered in the
-/// graph's width.
-fn node_origin(graph: &Graph, spot: Spot, width: f32) -> Point<Pixels> {
-  let middle = f32::from(graph_size(graph, width).width) / 2.0;
-  let x = middle + spot.offset * (width + COLUMN_GAP) - width / 2.0;
-  let y = spot.row as f32 * (NODE_HEIGHT + ROW_GAP);
-  point(px(x), px(y))
+/// The card's top left corner from the graph's middle. A saved origin does not depend on the
+/// current automatic layout.
+fn card_origin(
+  graph: &Graph,
+  address: &str,
+  width: f32,
+  saved: Option<Point<Pixels>>,
+) -> Option<Point<Pixels>> {
+  saved.or_else(|| {
+    let spot = graph.spot(address)?;
+    let x = spot.offset * (width + COLUMN_GAP) - width / 2.0;
+    let y = spot.row as f32 * (NODE_HEIGHT + ROW_GAP)
+      - span(graph.rows.len(), NODE_HEIGHT, ROW_GAP) / 2.0;
+    Some(point(px(x), px(y)))
+  })
 }
 
 #[cfg(test)]
@@ -836,10 +855,12 @@ mod tests {
       rows: vec![names(&["a"]), names(&["b", "c", "d", "e", "f"])],
       lines: Vec::new(),
     };
-    let size = graph_size(&graph, NODE_WIDTH);
+    let size = size(
+      px(span(5, NODE_WIDTH, COLUMN_GAP)),
+      px(span(2, NODE_HEIGHT, ROW_GAP)),
+    );
     let origin = |address: &str| {
-      let spot = graph.spot(address).expect("every name is a node");
-      node_origin(&graph, spot, NODE_WIDTH)
+      card_origin(&graph, address, NODE_WIDTH, None).expect("every name is a node") + size.center()
     };
     for row in &graph.rows {
       for (i, a) in row.iter().enumerate() {
@@ -862,5 +883,22 @@ mod tests {
       );
     }
     assert!(origin("b").y >= origin("a").y + px(NODE_HEIGHT + ROW_GAP));
+  }
+
+  #[test]
+  fn saved_card_origins_do_not_shift_when_the_graph_grows() {
+    let mut graph = Graph {
+      folder: None,
+      rows: vec![vec!["a".into(), "b".into()]],
+      lines: Vec::new(),
+    };
+    let moved =
+      card_origin(&graph, "a", NODE_WIDTH, None).expect("a is a node") + point(px(40.0), px(20.0));
+    graph.rows[0].push("c".into());
+    graph.rows.push(vec!["d".into()]);
+    assert_eq!(
+      card_origin(&graph, "a", FITTED_WIDTH_MAX, Some(moved)),
+      Some(moved)
+    );
   }
 }
