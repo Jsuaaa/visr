@@ -173,8 +173,9 @@ impl Workspace {
       }
       // Closing ends the terminal too: a pane closed away would only come back in the sidebar.
       Action::ClosePane => {
-        if let Some(focused) = self.layout.focused().map(str::to_string) {
-          self.close_address(&focused);
+        if let Some(focused) = self.layout.focused().map(str::to_string)
+          && self.close_address(&focused)
+        {
           self.close_pane(&focused, window, cx);
         }
       }
@@ -184,14 +185,31 @@ impl Workspace {
           .active()
           .map(|tab| tab.root.leaves().into_iter().map(str::to_string).collect())
           .unwrap_or_default();
-        for address in &shown {
-          self.close_address(address);
+        let closed: Vec<_> = shown
+          .iter()
+          .filter(|address| self.close_address(address))
+          .collect();
+        if closed.len() == shown.len() {
+          self.layout.close_tab();
+        } else {
+          for address in closed {
+            self.layout.stop_showing(address);
+          }
         }
-        self.layout.close_tab();
       }
       Action::FocusNext => self.layout.focus_next(),
       Action::FocusPrev => self.layout.focus_prev(),
-      Action::SelectTab(index) => self.layout.select_tab(index),
+      Action::SelectTab(number) => {
+        if let Some(index) = app_state::sidebar::visible_tab_index(
+          &self.layout,
+          &self.terminals,
+          self.subagents(),
+          graph::runs_agent,
+          number,
+        ) {
+          self.layout.select_tab(index);
+        }
+      }
       Action::ToggleSidebar => self.toggle_sidebar(),
       Action::ToggleGraph => self.toggle_graph(window, cx),
       Action::ZoomPane => {
@@ -200,7 +218,7 @@ impl Workspace {
         }
       }
       Action::MoveTabUp | Action::MoveTabDown => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           let direction = if action == Action::MoveTabUp {
             Direction::Up
           } else {
@@ -210,7 +228,7 @@ impl Workspace {
         }
       }
       Action::MoveToNewFolder => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           // The new folder's name is edited in the sidebar, so it has to be in sight.
           if !self.sidebar_open {
             self.toggle_sidebar();
@@ -230,7 +248,7 @@ impl Workspace {
         }
       }
       Action::RemoveFromFolder => {
-        if let Some(row) = self.active_row() {
+        if let Some(row) = self.layout.focused().map(str::to_string) {
           self.remove_from_folder(&row);
         }
       }

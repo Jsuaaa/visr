@@ -12,8 +12,8 @@ use app_state::graph::Scope;
 use app_state::layout::{Axis, Branch, FolderId, Layout, Node, split_size};
 use app_state::sidebar::{
   Direction, DropSpot, Hover, SidebarFolder, SidebarItem, SidebarKey, Subagents, active_owner,
-  close_left_subagents, drop_spot, dropped, find_row, folder_of, moved_folder, moved_row,
-  moved_to_folder, moved_to_new_folder, removed_from_folder, sidebar_items, with_new_folder,
+  drop_spot, dropped, find_row, folder_of, moved_folder, moved_row, moved_to_folder,
+  moved_to_new_folder, removed_from_folder, sidebar_items, with_new_folder,
 };
 use app_state::{
   Entry, Indicator, Terminals, blocked_label, clean_exits, display_name, entry_label,
@@ -624,9 +624,6 @@ impl Workspace {
   /// After any layout change: refresh the open graph, save the layout, match the panes to the
   /// active tab, focus the right one.
   fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.subagents() == Subagents::InGraph {
-      close_left_subagents(&mut self.layout, &self.terminals, graph::runs_agent);
-    }
     self.refresh_graph(window, cx);
     self.sync_panes(window, cx);
     self.save();

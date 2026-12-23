@@ -1,7 +1,7 @@
 //! Tabs of panes: each tab is a binary tree of splits whose leaves show one terminal each.
 //! Closing a pane only stops showing its terminal; the terminal lives on in the core.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -539,9 +539,8 @@ impl Layout {
     self.set_slots(slots);
   }
 
-  /// Writes the sidebar as shown back to `order` and `folders`: one place per terminal, folders
-  /// with their rows. Terminals the sidebar doesn't show drop out.
-  pub fn arrange(&mut self, items: &[SidebarItem]) {
+  /// Writes edited rows back to `order` and `folders`, keeping old slots for graph-hidden rows.
+  pub(crate) fn arrange(&mut self, items: &[SidebarItem], hidden: &HashSet<String>) {
     let addresses = |entry: &Entry| {
       entry
         .terminals()
@@ -549,7 +548,7 @@ impl Layout {
         .map(str::to_string)
         .collect::<Vec<_>>()
     };
-    let slots = items
+    let mut slots: Vec<_> = items
       .iter()
       .flat_map(|item| match item {
         SidebarItem::Row(entry) => addresses(entry).into_iter().map(Slot::Terminal).collect(),
@@ -561,7 +560,58 @@ impl Layout {
         }],
       })
       .collect();
+    if !hidden.is_empty() {
+      let visible: HashSet<_> = items
+        .iter()
+        .flat_map(|item| match item {
+          SidebarItem::Row(entry) => std::slice::from_ref(entry),
+          SidebarItem::Folder(folder) => &folder.rows,
+        })
+        .flat_map(Entry::terminals)
+        .collect();
+      self.restore_hidden_slots(&mut slots, hidden, &visible);
+    }
     self.set_slots(slots);
+  }
+
+  /// Reuses the hidden terminals' old indices at each level, without counting stale placements.
+  fn restore_hidden_slots(
+    &self,
+    slots: &mut Vec<Slot>,
+    hidden: &HashSet<String>,
+    visible: &HashSet<&str>,
+  ) {
+    let kept = |address: &str| hidden.contains(address) || visible.contains(address);
+    let mut at = 0;
+    for slot in self.slots() {
+      match slot {
+        Slot::Terminal(address) if kept(&address) => {
+          if hidden.contains(&address) {
+            slots.insert(at.min(slots.len()), Slot::Terminal(address));
+          }
+        }
+        Slot::Folder { id, terminals, .. } => {
+          if let Some(Slot::Folder {
+            terminals: edited, ..
+          }) = slots
+            .iter_mut()
+            .find(|slot| matches!(slot, Slot::Folder { id: known, .. } if *known == id))
+          {
+            for (index, address) in terminals
+              .into_iter()
+              .filter(|address| kept(address))
+              .enumerate()
+            {
+              if hidden.contains(&address) {
+                edited.insert(index.min(edited.len()), address);
+              }
+            }
+          }
+        }
+        Slot::Terminal(_) => continue,
+      }
+      at += 1;
+    }
   }
 
   /// Stops showing the focused pane; a tab left empty closes.

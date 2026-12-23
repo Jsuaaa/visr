@@ -107,7 +107,7 @@ impl Workspace {
   /// Moves a row one step, into and out of folders as it meets their edges; nothing when it
   /// can't move.
   pub(super) fn move_row(&mut self, row: &str, direction: Direction) {
-    self.edit_sidebar(|items| moved_row(items, row, direction));
+    self.edit_sidebar_row(row, |items| moved_row(items, row, direction));
   }
 
   /// Moves a row into a new folder and starts naming the folder. The folder takes the row's
@@ -119,7 +119,9 @@ impl Workspace {
     cx: &mut Context<Self>,
   ) {
     let id = self.layout.next_folder_id();
-    if self.edit_sidebar(|items| moved_to_new_folder(items, row, id, NEW_FOLDER_NAME)) {
+    if self.edit_sidebar_row(row, |items| {
+      moved_to_new_folder(items, row, id, NEW_FOLDER_NAME)
+    }) {
       self.start_rename(SidebarKey::Folder(id), window, cx);
     }
   }
@@ -138,7 +140,7 @@ impl Workspace {
 
   /// Moves a row out of its folder, to right below it.
   pub(super) fn remove_from_folder(&mut self, row: &str) {
-    self.edit_sidebar(|items| removed_from_folder(items, row));
+    self.edit_sidebar_row(row, |items| removed_from_folder(items, row));
   }
 
   /// Swaps a folder with the line next to it at the top level.
@@ -152,12 +154,31 @@ impl Workspace {
     &mut self,
     edit: impl FnOnce(&[SidebarItem]) -> Option<Vec<SidebarItem>>,
   ) -> bool {
-    let items = self.sidebar_items();
-    let Some(items) = edit(&items) else {
-      return false;
-    };
-    self.layout.arrange(&items);
-    true
+    let subagents = self.subagents();
+    app_state::sidebar::edit_sidebar(
+      &mut self.layout,
+      &self.terminals,
+      subagents,
+      graph::runs_agent,
+      edit,
+    )
+  }
+
+  /// Keyboard edits of the active hidden tab use its own saved row, not its visible owner's.
+  fn edit_sidebar_row(
+    &mut self,
+    row: &str,
+    edit: impl FnOnce(&[SidebarItem]) -> Option<Vec<SidebarItem>>,
+  ) -> bool {
+    let subagents = self.subagents();
+    app_state::sidebar::edit_sidebar_row(
+      &mut self.layout,
+      &self.terminals,
+      subagents,
+      graph::runs_agent,
+      row,
+      edit,
+    )
   }
 
   /// Ends every terminal in the row: a tab's panes, or the one loose terminal.

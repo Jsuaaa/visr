@@ -232,23 +232,28 @@ impl Workspace {
     Some(terminal.address)
   }
 
-  /// Kills a live terminal; removes a finished one.
-  pub(super) fn close_address(&mut self, address: &str) {
-    if let Some(terminal) = self.terminals.get(address).cloned() {
-      self.end(&terminal);
-    }
-  }
-
-  /// Kills a live terminal, to be removed once it ends; removes a finished one.
-  fn end(&mut self, terminal: &Terminal) {
-    self.terminals.close(&terminal.address);
-    let params = TerminalParams {
-      terminal: terminal.address.clone(),
+  /// Kills a live terminal or removes a finished one. Returns whether its pane may close.
+  pub(super) fn close_address(&mut self, address: &str) -> bool {
+    let Some(terminal) = self.terminals.get(address) else {
+      return true;
     };
-    if terminal.state == TerminalState::Live {
-      let _ = self.client.call::<_, Terminal>("terminal.kill", &params);
+    let params = TerminalParams {
+      terminal: address.to_string(),
+    };
+    let ended = if terminal.state == TerminalState::Live {
+      self
+        .client
+        .call::<_, Terminal>("terminal.kill", &params)
+        .is_ok()
     } else {
-      let _ = self.client.call::<_, RemoveResult>("terminal.rm", &params);
+      self
+        .client
+        .call::<_, RemoveResult>("terminal.rm", &params)
+        .is_ok()
+    };
+    if ended {
+      self.terminals.close(address);
     }
+    ended
   }
 }
