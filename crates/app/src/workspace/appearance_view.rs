@@ -208,7 +208,7 @@ impl Settings {
     rows.extend(self.render_colors(colors, window, cx));
     rows.extend(self.render_wallpaper(workspace, colors, window, cx));
     rows.extend(self.render_window(workspace, colors, window, cx));
-    rows.extend(self.render_sessions(workspace, colors, window, cx));
+    rows.extend(self.render_sessions(workspace, window, cx));
     rows
   }
 
@@ -216,7 +216,6 @@ impl Settings {
   fn render_sessions(
     &self,
     workspace: &Workspace,
-    colors: Colors,
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
@@ -234,10 +233,6 @@ impl Settings {
         setting_row("Graph view", graph_view),
         handle.is_focused(window),
       ),
-      Row::plain(setting_note(
-        "Shows subagents in a graph. When off, they are listed in the sidebar.",
-        colors,
-      )),
     ]
   }
 
