@@ -3,16 +3,16 @@
 use app_state::graph::{self, Graph, Spot, Toward, activity, node_label};
 use app_state::indicator;
 use gpui::{PinchEvent, Size, TextRun, size};
+use ui::button::{IconButtonStyle, icon_button_with_style};
 use ui::icons::{ICON_ADD, ICON_GRAPH, ICON_REMOVE};
 use ui::node_card::{
   NODE_CHROME, NODE_HEIGHT, NODE_NAME_SIZE, NODE_NAME_WEIGHT, NodeCard, node_card,
 };
 use ui::status::StatusMark;
-use ui::tokens::{MIN_HIT_HEIGHT, PANE_BORDER_WIDTH, PANE_RADIUS};
+use ui::tokens::{PANE_BORDER_WIDTH, PANE_RADIUS};
 use ui::tooltip::tooltip;
 
 use super::panes::header_left;
-use super::sidebar::CLOSE_SLOT;
 use super::*;
 use crate::agents::{Agent, model_logo};
 use camera::{Camera, ZOOM_STEP};
@@ -663,42 +663,28 @@ impl Workspace {
       Scope::Folder(folder) => format!("graph-{folder}"),
       Scope::Row(row) => format!("graph-row-{row}"),
     };
-    // As wide as the close slot beside it, and taller than drawn so it is easy to hit.
-    let drawn = div()
-      .size(px(CLOSE_SLOT))
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(px(RADIUS_SM))
-      .when(shown, |drawn| drawn.bg(colors.surface_active))
-      .group_hover("graph-button", |drawn| {
-        drawn.bg(colors.surface_hover_strong)
-      })
-      .child(small_icon(ICON_GRAPH, colors.text_muted, IconSize::Small));
-    div()
-      .id(SharedString::from(id))
-      .group("graph-button")
-      .h(px(MIN_HIT_HEIGHT))
-      .flex_none()
-      .flex()
-      .items_center()
-      .when(!shown, |button| {
-        button
-          .opacity(0.0)
-          .group_hover("row", |button| button.opacity(1.0))
-      })
-      .tooltip(tooltip(label, self.shortcut(Action::ToggleGraph)))
-      .on_click(cx.listener(move |workspace, _, window, cx| {
-        cx.stop_propagation();
-        if shown {
-          workspace.close_graph();
-          workspace.changed(window, cx);
-        } else {
-          workspace.open_graph(Some(scope.clone()), window, cx);
-        }
-      }))
-      .child(drawn)
-      .into_any_element()
+    icon_button_with_style(
+      SharedString::from(id),
+      IconButtonStyle::Sidebar { selected: shown },
+      colors,
+    )
+    .when(!shown, |button| {
+      button
+        .opacity(0.0)
+        .group_hover("row", |button| button.opacity(1.0))
+    })
+    .tooltip(tooltip(label, self.shortcut(Action::ToggleGraph)))
+    .on_click(cx.listener(move |workspace, _, window, cx| {
+      cx.stop_propagation();
+      if shown {
+        workspace.close_graph();
+        workspace.changed(window, cx);
+      } else {
+        workspace.open_graph(Some(scope.clone()), window, cx);
+      }
+    }))
+    .child(small_icon(ICON_GRAPH, colors.text_muted, IconSize::Small))
+    .into_any_element()
   }
 }
 

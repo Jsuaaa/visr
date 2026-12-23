@@ -8,7 +8,9 @@ use gpui::{
 
 use crate::colors::Colors;
 use crate::states::{control_ring, focus_visible};
-use crate::tokens::{ControlSize, RADIUS_MD, TEXT_XS, TITLEBAR_BUTTON};
+use crate::tokens::{
+  ControlSize, MIN_HIT_HEIGHT, RADIUS_MD, RADIUS_SM, SIDEBAR_ACTION_SIZE, TEXT_XS, TITLEBAR_BUTTON,
+};
 
 /// How much white the top of a primary button's gradient takes, at rest and under the pointer.
 const GRADIENT_TOP: f32 = 0.15;
@@ -216,7 +218,50 @@ pub fn ghost_button(id: impl Into<ElementId>, selected: bool, colors: Colors) ->
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// Where an icon button is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconButtonStyle {
+  /// A title bar or header.
+  Titlebar,
+  /// A sidebar row, with its graph open when selected.
+  Sidebar { selected: bool },
+}
+
 /// A square [`ghost_button`] for one icon, which the caller adds.
 pub fn icon_button(id: impl Into<ElementId>, colors: Colors) -> Stateful<Div> {
-  ghost_button(id, false, colors).w(px(TITLEBAR_BUTTON))
+  icon_button_with_style(id, IconButtonStyle::Titlebar, colors)
+}
+
+/// An icon button with the shape of its location. The caller adds the icon and click.
+pub fn icon_button_with_style(
+  id: impl Into<ElementId>,
+  style: IconButtonStyle,
+  colors: Colors,
+) -> Stateful<Div> {
+  match style {
+    IconButtonStyle::Titlebar => ghost_button(id, false, colors).w(px(TITLEBAR_BUTTON)),
+    IconButtonStyle::Sidebar { selected } => div()
+      .id(id)
+      .group("sidebar-action")
+      .relative()
+      .w(px(SIDEBAR_ACTION_SIZE))
+      .h(px(MIN_HIT_HEIGHT))
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .cursor_pointer()
+      .child(
+        div()
+          .absolute()
+          .left_0()
+          .top(px((MIN_HIT_HEIGHT - SIDEBAR_ACTION_SIZE) / 2.0))
+          .size(px(SIDEBAR_ACTION_SIZE))
+          .rounded(px(RADIUS_SM))
+          .when(selected, |face| face.bg(colors.surface_active))
+          .group_hover("sidebar-action", |face| {
+            face.bg(colors.surface_hover_strong)
+          }),
+      ),
+  }
 }

@@ -8,6 +8,8 @@ pub const ROW_HEIGHT: f32 = 34.0;
 pub const COMPACT_ROW_HEIGHT: f32 = 24.0;
 /// The box a sidebar row's or the toolbar's icon is centered in.
 pub const ICON_BOX: f32 = 18.0;
+/// The drawn size of a sidebar row's action button.
+pub const SIDEBAR_ACTION_SIZE: f32 = 20.0;
 /// Room the macOS traffic lights take at the window's top left.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 72.0;
 /// The buttons of the title bar, a pane's header and the toolbar are this tall.
