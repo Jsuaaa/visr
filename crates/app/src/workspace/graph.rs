@@ -105,6 +105,7 @@ pub(super) fn graph_effect(action: Action) -> GraphEffect {
     | Action::RemoveFromFolder
     | Action::ToggleSidebar
     | Action::ToggleGraph
+    | Action::OpenSettings
     | Action::ReloadTheme
     | Action::Quit => GraphEffect::Unaffected,
   }
@@ -155,7 +156,7 @@ impl Workspace {
       pan: Point::default(),
       drag: None,
     });
-    window.focus(&self.focus_handle);
+    window.focus(&self.focus_handle, cx);
     cx.notify();
   }
 
@@ -461,14 +462,12 @@ impl Workspace {
             }
           }),
         )
-        .on_scroll_wheel(
-          cx.listener(|workspace, event: &ScrollWheelEvent, window, cx| {
-            if let Some(view) = workspace.graph.as_mut() {
-              view.pan += event.delta.pixel_delta(window.line_height());
-              cx.notify();
-            }
-          }),
-        )
+        .on_scroll(cx.listener(|workspace, event: &ScrollEvent, window, cx| {
+          if let Some(view) = workspace.graph.as_mut() {
+            view.pan += event.delta.pixel_delta(window.line_height());
+            cx.notify();
+          }
+        }))
         .child(
           // At least the area's size, so a graph that fits is centered, and one that doesn't
           // starts from its edge instead of being cut on both sides.

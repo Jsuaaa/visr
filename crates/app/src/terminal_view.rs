@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{
   App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
   FocusHandle, Font, FontStyle, FontWeight, Global, Hsla, KeyDownEvent, Modifiers, MouseButton,
-  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollWheelEvent, StyledText,
+  MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollEvent, StyledText,
   Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font,
   point, prelude::*, px, size,
 };
@@ -112,7 +112,7 @@ impl TerminalView {
     window: &Window,
   ) -> Result<Attachment, hc_client::Error> {
     let (cols, rows) = size.unwrap_or_else(|| {
-      let font = font(config.font.family.clone());
+      let font = terminal_font(&config.font);
       let cell_width = cell_width(&font, px(config.font.size), window);
       grid_size(window, cell_width, px(config.font.line_height))
     });
@@ -132,7 +132,7 @@ impl TerminalView {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let font = font(config.font.family.clone());
+    let font = terminal_font(&config.font);
     let font_size = px(config.font.size);
     let line_height = px(config.font.line_height);
     let cell_width = cell_width(&font, font_size, window);
@@ -227,7 +227,7 @@ impl TerminalView {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    self.font = font(config.font.family.clone());
+    self.font = terminal_font(&config.font);
     self.font_size = px(config.font.size);
     self.line_height = px(config.font.line_height);
     self.cell_width = cell_width(&self.font, self.font_size, window);
@@ -253,8 +253,8 @@ impl TerminalView {
     }
   }
 
-  pub(crate) fn focus(&self, window: &mut Window) {
-    self.focus_handle.focus(window);
+  pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
+    self.focus_handle.focus(window, cx);
   }
 
   pub(crate) fn cell_size(&self) -> (f32, f32) {
@@ -352,7 +352,7 @@ impl TerminalView {
   }
 
   fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-    self.focus_handle.focus(window);
+    self.focus_handle.focus(window, cx);
     cx.emit(PaneFocused);
     let button = match event.button {
       MouseButton::Left => Button::Left,
@@ -406,12 +406,7 @@ impl TerminalView {
     cx.notify();
   }
 
-  fn on_scroll_wheel(
-    &mut self,
-    event: &ScrollWheelEvent,
-    _window: &mut Window,
-    cx: &mut Context<Self>,
-  ) {
+  fn on_scroll_wheel(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
     let delta = event.delta.pixel_delta(self.line_height).y / px(1.0);
     let lines = self.wheel.lines(delta, self.line_height / px(1.0));
     if lines == 0 {
@@ -446,9 +441,9 @@ impl TerminalView {
           len: run.len,
           font: Font {
             weight: if run.bold {
-              FontWeight::BOLD
+              bold(self.font.weight)
             } else {
-              FontWeight::NORMAL
+              self.font.weight
             },
             style: if run.italic {
               FontStyle::Italic
@@ -568,6 +563,23 @@ fn snapped(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
   Bounds::from_corners(top_left, point(up(bottom_right.x), up(bottom_right.y)))
 }
 
+/// The terminals' font as configured: its family at its weight.
+fn terminal_font(config: &config::FontConfig) -> Font {
+  Font {
+    weight: FontWeight(config.weight.value()),
+    ..font(config.family.clone())
+  }
+}
+
+/// How bold text is drawn over `regular`: bold, or black when the regular text is already bold.
+fn bold(regular: FontWeight) -> FontWeight {
+  if regular.0 < FontWeight::BOLD.0 {
+    FontWeight::BOLD
+  } else {
+    FontWeight::BLACK
+  }
+}
+
 fn cell_width(font: &Font, font_size: Pixels, window: &Window) -> Pixels {
   let font_id = window.text_system().resolve_font(font);
   window
@@ -682,12 +694,12 @@ impl Render for TerminalView {
       .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
       .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
       .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
-      .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+      .on_scroll(cx.listener(Self::on_scroll_wheel))
       .relative()
       .size_full()
       .overflow_hidden()
       .whitespace_nowrap()
-      .bg(hsla(self.palette.background))
+      // No background of its own: the pane's card paints it, so a wallpaper can show through.
       .font_family(self.font.family.clone())
       .text_size(self.font_size)
       .line_height(self.line_height)

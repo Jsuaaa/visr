@@ -6,8 +6,8 @@ use std::ops::Range;
 use gpui::{
   Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
   FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-  ShapedLine, SharedString, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill,
-  font, point, prelude::*, px, size,
+  ShapedLine, SharedString, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas,
+  div, fill, font, point, prelude::*, px, size,
 };
 
 use crate::edit::EditBuffer;
@@ -50,8 +50,9 @@ impl TextField {
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
-    let focus = cx.focus_handle();
-    window.focus(&focus);
+    // A tab stop, so the keyboard can move into a field that a screen has laid out among others.
+    let focus = cx.focus_handle().tab_stop(true);
+    window.focus(&focus, cx);
     Self {
       buffer: EditBuffer::new(text),
       focus,
@@ -64,8 +65,27 @@ impl TextField {
     }
   }
 
+  /// Whether the keyboard is in this field.
+  pub fn is_focused(&self, window: &Window) -> bool {
+    self.focus.is_focused(window)
+  }
+
+  /// Puts the keyboard in this field.
+  pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    window.focus(&self.focus, cx);
+  }
+
   pub fn text(&self) -> &str {
     self.buffer.text()
+  }
+
+  /// Replaces the text with `text` when it differs, for an owner that shows a value it also
+  /// changes by other means. The caller must not call it while the person is typing.
+  pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    if self.buffer.text() != text {
+      self.buffer = EditBuffer::new(text);
+      cx.notify();
+    }
   }
 
   fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -73,7 +93,7 @@ impl TextField {
     let modifiers = &keystroke.modifiers;
     // Shortcuts take cmd on macOS and ctrl elsewhere. Words move with alt on macOS and ctrl
     // elsewhere; only macOS jumps a whole line, with cmd.
-    let command = modifiers.secondary();
+    let command = modifiers.secondary(cx);
     let mac = cfg!(target_os = "macos");
     let word = if mac {
       modifiers.alt
@@ -127,7 +147,7 @@ impl TextField {
 
   fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     cx.stop_propagation();
-    window.focus(&self.focus);
+    window.focus(&self.focus, cx);
     if event.click_count > 1 {
       self.buffer.select_all();
     } else if let Some(index) = self.index_at(event.position) {
@@ -308,7 +328,7 @@ impl Render for TextField {
             selection_color,
           ));
         }
-        let _ = line.paint(origin, height, window, cx);
+        let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
         if focused && selection.is_empty() {
           let x = origin.x + line.x_for_index(cursor);
           window.paint_quad(fill(

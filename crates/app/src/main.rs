@@ -6,14 +6,18 @@
 mod about;
 mod assets;
 mod connection;
+#[cfg(target_os = "macos")]
+mod dock;
 mod editors;
 mod git;
 mod input;
 mod menu;
 mod setup;
 mod startup;
+mod stay_above;
 mod terminal_view;
 mod tree;
+mod wallpaper;
 mod workspace;
 
 use std::borrow::Cow;
@@ -21,8 +25,9 @@ use std::borrow::Cow;
 use config::{Config, LoadedTheme};
 use connection::Connection;
 use gpui::{
-  App, Application, Bounds, SharedString, TitlebarOptions, WindowAppearance, WindowBounds,
-  WindowOptions, point, prelude::*, px, size,
+  App, Bounds, Global, SharedString, Task, TitlebarOptions, WindowAppearance,
+  WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, prelude::*, px,
+  size,
 };
 use setup::{Launch, Setup};
 use startup::{StartupError, startup_message};
@@ -52,7 +57,7 @@ fn main() {
     Err(error) => (Config::defaults(), Some(error.to_string())),
   };
 
-  Application::new()
+  gpui_platform::application()
     .with_assets(assets::Assets)
     .run(move |cx: &mut App| {
       let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
@@ -60,7 +65,10 @@ fn main() {
         .add_fonts(fonts)
         .expect("load the bundled fonts");
       menu::install(&config.keys, cx);
-      cx.on_window_closed(|cx| {
+      set_ui_font(&config, cx);
+      #[cfg(target_os = "macos")]
+      dock::show_icon_outside_bundle();
+      cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
           cx.quit();
         }
@@ -85,11 +93,12 @@ fn main() {
           appears_transparent: cfg!(target_os = "macos"),
           traffic_light_position: Some(point(px(TRAFFIC_LIGHTS_LEFT), px(TRAFFIC_LIGHTS_TOP))),
         }),
+        window_background: window_background(&config.window),
         ..Default::default()
       };
-      let opened = match connection {
-        Ok(connection) => cx
-          .open_window(options, |window, cx| {
+      match connection {
+        Ok(connection) => expect_opened(
+          cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
               Workspace::new(
                 connection,
@@ -101,8 +110,9 @@ fn main() {
                 cx,
               )
             })
-          })
-          .map(|_| ()),
+          }),
+          cx,
+        ),
         // Missing or out of date, herdr-core is something Visr can install.
         Err(error) => match setup::reason(&error) {
           Some(reason) => {
@@ -112,21 +122,77 @@ fn main() {
               config_error,
               theme_notice,
             };
-            cx.open_window(options, |window, cx| {
-              cx.new(|cx| Setup::new(reason, launch, window, cx))
-            })
-            .map(|_| ())
+            expect_opened(
+              cx.open_window(options, move |window, cx| {
+                cx.new(|cx| Setup::new(reason, launch, window, cx))
+              }),
+              cx,
+            );
           }
           None => {
             let message = startup_message(&error);
-            cx.open_window(options, |_, cx| cx.new(|_| StartupError { message }))
-              .map(|_| ())
+            expect_opened(
+              cx.open_window(options, move |_, cx| cx.new(|_| StartupError { message })),
+              cx,
+            );
           }
         },
-      };
-      opened.expect("open the window");
+      }
       cx.activate(true);
     });
+}
+
+/// Waits for the first window, which GPUI opens on the next tick, and stops the app when it can't
+/// be opened, as there is nothing else to show. Detached: nothing owns the app's first window.
+fn expect_opened<V: 'static, E: std::fmt::Debug + 'static>(
+  opened: Task<Result<WindowHandle<V>, E>>,
+  cx: &App,
+) {
+  cx.spawn(async move |_| {
+    opened.await.expect("open the window");
+  })
+  .detach();
+}
+
+/// The window's background for `look`: opaque unless the terminals are see-through. macOS blurs
+/// what shows through by a radius set on the window itself (see `stay_above::set_blur`); Windows
+/// uses the system's blur.
+pub(crate) fn window_background(look: &config::WindowLook) -> WindowBackgroundAppearance {
+  let system_blur = cfg!(windows) && look.blur;
+  match (look.see_through().is_some(), system_blur) {
+    (false, _) => WindowBackgroundAppearance::Opaque,
+    (true, false) => WindowBackgroundAppearance::Transparent,
+    (true, true) => WindowBackgroundAppearance::Blurred,
+  }
+}
+
+/// The family the app's own text is drawn in, from `ui_font`; `None` draws it in the system's.
+struct UiFont(Option<SharedString>);
+
+impl Global for UiFont {}
+
+/// Uses `config`'s `ui_font` in every window from the next frame. Does nothing when it is the
+/// family already in use.
+pub(crate) fn set_ui_font(config: &Config, cx: &mut App) {
+  let family = config.ui_font.clone().map(SharedString::from);
+  if cx
+    .try_global::<UiFont>()
+    .is_some_and(|font| font.0 == family)
+  {
+    return;
+  }
+  cx.set_global(UiFont(family));
+  cx.refresh_windows();
+}
+
+/// The family set by `ui_font`, which each window's root applies to the text inside it.
+pub(crate) fn ui_font(cx: &App) -> Option<SharedString> {
+  cx.try_global::<UiFont>()?.0.clone()
+}
+
+/// The family a text field outside the window's text style draws in: the app's own.
+pub(crate) fn ui_font_family(window: &gpui::Window, cx: &App) -> SharedString {
+  ui_font(cx).unwrap_or_else(|| window.text_style().font_family)
 }
 
 /// Which built-in theme the system appearance asks for when `config.toml` names none.
@@ -141,4 +207,35 @@ pub(crate) fn system_appearance(appearance: WindowAppearance) -> Appearance {
 pub(crate) fn notice(config: &[String], theme: &[String]) -> Option<SharedString> {
   let messages: Vec<&str> = config.iter().chain(theme).map(String::as_str).collect();
   (!messages.is_empty()).then(|| messages.join("\n").into())
+}
+
+#[cfg(test)]
+mod tests {
+  use config::WindowLook;
+  use gpui::WindowBackgroundAppearance;
+
+  use super::window_background;
+
+  #[test]
+  fn the_window_is_see_through_only_below_full_opacity() {
+    let look = |opacity, blur| WindowLook { opacity, blur };
+    let blurred = if cfg!(windows) {
+      WindowBackgroundAppearance::Blurred
+    } else {
+      WindowBackgroundAppearance::Transparent
+    };
+    assert_eq!(
+      window_background(&look(None, true)),
+      WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(
+      window_background(&look(Some(1.0), true)),
+      WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(
+      window_background(&look(Some(0.5), false)),
+      WindowBackgroundAppearance::Transparent
+    );
+    assert_eq!(window_background(&look(Some(0.5), true)), blurred);
+  }
 }

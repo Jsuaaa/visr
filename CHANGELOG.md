@@ -15,6 +15,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Drag the graph's background or scroll to move around it, and drag a session's card to place it
 - Graph cards grow to show a session's full name, up to a limit, and a card's right edge can be
   dragged to widen it further, or double-clicked to reset it
+- Make the window see-through with a background opacity and an optional blur, from Settings or a `[window]` table in `config.toml`; the sidebar stays more opaque than the terminals in a see-through window
+- Check for a newer herdr-core and install it from the new Updates section in Settings; your terminals keep running through the update
+- See every shortcut and its default in the new Keyboard section of Settings, search them, change one by pressing the new keys or remove it with Backspace; Visr asks before taking a shortcut another action uses
+- Pick the terminal font's family and style (its weight) from lists, and set its size and line height, from the new Font section in Settings, or go back to the default; `weight` under `[font]` in `config.toml` sets the style too
+- Draw the rest of the app in a font of your own, picked in Settings → Font → Interface or set with `ui_font` in `config.toml`
+- Visr looks for a newer herdr-core when it opens and points to it with a dot on the toolbar's menu button and an Update herdr-core item
+
+### Changed
+
+- Settings fades in when it opens on macOS, unless the system reduces motion
+
+### Fixed
+
+- Closing a split no longer jumps at the end: the pane that stays grows smoothly to its full size
+- Panes keep the same margin from the sidebar as from the side panel and the window's edges
+
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Change the look from inside Visr: Settings (Cmd+, on macOS, Ctrl+Shift+, elsewhere, and in the app menu and the toolbar's menu) opens in its own window, which stays above Visr's, and its Appearance section lists the themes with a preview of their colors, makes a Custom theme from any built-in one with its main colors edited, and sets a wallpaper from an image on your computer, with dim
+- Set a wallpaper in `config.toml` with a `[wallpaper]` table: image and dim
+- A configured wallpaper shows only behind the terminals, which are see-through over it; the sidebar, side panel and menus keep the theme's colors
+- Four new built-in themes: `midnight` and `ember` (dark), `paper` and `mist` (light)
+- Visr has its own app icon, a helmet visor, on macOS and Windows
 
 ## [0.2.0] - 2026-11-26
 
@@ -61,7 +86,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reload the theme with a shortcut, so edits to its file show without a restart
 - Your own themes in the `themes` folder next to `config.toml`
 
-[Unreleased]: https://github.com/atleugim/visr/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/atleugim/visr/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/atleugim/visr/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/atleugim/visr/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/atleugim/visr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/atleugim/visr/commits/v0.1.0

@@ -9,6 +9,10 @@ use serde::Deserialize;
 use theme::{Appearance, Theme};
 use toml::{Table, Value};
 
+mod edit;
+
+pub use edit::{set_font, set_keys, set_theme, set_ui_font, set_wallpaper, set_window};
+
 const COMMON_DEFAULTS: &str = include_str!("../defaults/common.toml");
 #[cfg(target_os = "macos")]
 const PLATFORM_DEFAULTS: &str = include_str!("../defaults/macos.toml");
@@ -30,9 +34,16 @@ impl std::error::Error for ConfigError {}
 /// The settings Visr runs with: font, which theme to use and keybindings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+  /// The terminals' font.
   pub font: FontConfig,
+  /// The family the rest of the app is drawn in, from `ui_font`. `None` uses the system's.
+  pub ui_font: Option<String>,
   pub theme: ThemeChoice,
   pub keys: Keymap,
+  /// The image drawn behind the window, when `config.toml` has a `[wallpaper]` table.
+  pub wallpaper: Option<Wallpaper>,
+  /// How see-through the window is, from the `[window]` table.
+  pub window: WindowLook,
   /// What was left out of the file, ready to show to the person. Empty when all of it applied.
   pub messages: Vec<String>,
 }
@@ -53,6 +64,110 @@ pub struct FontConfig {
   pub family: String,
   pub size: f32,
   pub line_height: f32,
+  /// How heavy the regular text is. Bold text is drawn heavier than it.
+  #[serde(default)]
+  pub weight: Weight,
+}
+
+/// A font's weight, by the names font menus use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+  Thin,
+  ExtraLight,
+  Light,
+  #[default]
+  Regular,
+  Medium,
+  Semibold,
+  Bold,
+  ExtraBold,
+  Black,
+}
+
+impl Weight {
+  /// Every weight, from the lightest.
+  pub const ALL: [Weight; 9] = [
+    Weight::Thin,
+    Weight::ExtraLight,
+    Weight::Light,
+    Weight::Regular,
+    Weight::Medium,
+    Weight::Semibold,
+    Weight::Bold,
+    Weight::ExtraBold,
+    Weight::Black,
+  ];
+
+  /// The weight on the usual 100 to 900 scale.
+  pub fn value(self) -> f32 {
+    match self {
+      Weight::Thin => 100.0,
+      Weight::ExtraLight => 200.0,
+      Weight::Light => 300.0,
+      Weight::Regular => 400.0,
+      Weight::Medium => 500.0,
+      Weight::Semibold => 600.0,
+      Weight::Bold => 700.0,
+      Weight::ExtraBold => 800.0,
+      Weight::Black => 900.0,
+    }
+  }
+
+  /// The weight as written in `config.toml`, as in `extra_light`.
+  pub fn name(self) -> &'static str {
+    match self {
+      Weight::Thin => "thin",
+      Weight::ExtraLight => "extra_light",
+      Weight::Light => "light",
+      Weight::Regular => "regular",
+      Weight::Medium => "medium",
+      Weight::Semibold => "semibold",
+      Weight::Bold => "bold",
+      Weight::ExtraBold => "extra_bold",
+      Weight::Black => "black",
+    }
+  }
+}
+
+/// The wallpaper drawn behind the terminals. `dim` runs from -1 (lighter) to 1 (darker).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wallpaper {
+  pub image: PathBuf,
+  pub dim: f32,
+}
+
+/// How see-through the window is. `opacity` is the terminals', from 0 to 1, and the sidebar is
+/// always more opaque than them. `None` keeps the window opaque, and over a wallpaper keeps the
+/// terminals' usual glass. `blur` blurs what shows through.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WindowLook {
+  pub opacity: Option<f32>,
+  pub blur: bool,
+}
+
+impl WindowLook {
+  /// The terminals' opacity while the window is see-through. `None` for an opaque window, which
+  /// `opacity = 1` is as much as a missing `opacity`.
+  pub fn see_through(&self) -> Option<f32> {
+    self.opacity.filter(|opacity| *opacity < 1.0)
+  }
+}
+
+/// The `[window]` table as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWindow {
+  opacity: Option<f32>,
+  blur: Option<bool>,
+}
+
+/// The `[wallpaper]` table as written; missing keys take the defaults in `Config::parse`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWallpaper {
+  image: PathBuf,
+  dim: Option<f32>,
 }
 
 /// The merged TOML as read, before bindings are checked.
@@ -60,8 +175,11 @@ pub struct FontConfig {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
   font: FontConfig,
+  ui_font: Option<String>,
   theme: Option<String>,
   keys: BTreeMap<String, String>,
+  wallpaper: Option<RawWallpaper>,
+  window: Option<RawWindow>,
 }
 
 impl Config {
@@ -95,11 +213,44 @@ impl Config {
     let raw: RawConfig = Value::Table(merged)
       .try_into()
       .map_err(|error| ConfigError(error.to_string()))?;
-    let (keys, messages) = Keymap::from_names(&raw.keys, &user_keys, quit_ignored, platform_keys)?;
+    let (keys, mut messages) =
+      Keymap::from_names(&raw.keys, &user_keys, quit_ignored, platform_keys)?;
+    let wallpaper = raw.wallpaper.map(|raw| {
+      // NaN is valid TOML and survives `clamp`, so it is replaced first.
+      let dim = raw.dim.filter(|dim| !dim.is_nan()).unwrap_or(0.0);
+      let clamped = dim.clamp(-1.0, 1.0);
+      if raw.dim.is_some_and(f32::is_nan) || clamped != dim {
+        messages.push(format!(
+          "wallpaper.dim must be between -1 and 1; using {clamped}"
+        ));
+      }
+      Wallpaper {
+        image: raw.image,
+        dim: clamped,
+      }
+    });
+    let window = raw.window.map_or_else(WindowLook::default, |raw| {
+      // NaN is valid TOML and survives `clamp`, so it is dropped first.
+      let opacity = raw.opacity.filter(|opacity| !opacity.is_nan());
+      let clamped = opacity.map(|opacity| opacity.clamp(0.0, 1.0));
+      if raw.opacity.is_some_and(f32::is_nan) || clamped != opacity {
+        let using = clamped.map_or("an opaque window".to_string(), |value| value.to_string());
+        messages.push(format!(
+          "window.opacity must be between 0 and 1; using {using}"
+        ));
+      }
+      WindowLook {
+        opacity: clamped,
+        blur: raw.blur.unwrap_or(false),
+      }
+    });
     Ok(Self {
       font: raw.font,
+      ui_font: raw.ui_font.filter(|family| !family.is_empty()),
       theme: raw.theme.map_or(ThemeChoice::System, ThemeChoice::Named),
       keys,
+      wallpaper,
+      window,
       messages,
     })
   }
@@ -108,6 +259,10 @@ impl Config {
   pub fn load(path: &Path) -> Result<Self, ConfigError> {
     match std::fs::read_to_string(path) {
       Ok(text) => Self::parse(&text).map(|mut config| {
+        if let (Some(wallpaper), Some(folder)) = (&mut config.wallpaper, path.parent()) {
+          // A relative image path is read from the config's own folder, so the file moves with it.
+          wallpaper.image = folder.join(&wallpaper.image);
+        }
         for message in &mut config.messages {
           *message = format!("In {}, {message}", path.display());
         }
@@ -135,6 +290,34 @@ pub fn config_path() -> PathBuf {
 /// The folder of the user's themes: `themes/` next to the config file.
 pub fn themes_dir() -> PathBuf {
   config_path().with_file_name("themes")
+}
+
+/// The folder of the user's wallpaper copies: `wallpapers/` next to the config file.
+pub fn wallpapers_dir() -> PathBuf {
+  config_path().with_file_name("wallpapers")
+}
+
+/// Every theme name the person can pick: the built-ins plus the `*.toml` files in `themes_dir`,
+/// sorted and without repeats. A folder that can't be read adds nothing.
+pub fn theme_names(themes_dir: &Path) -> Vec<String> {
+  let mut names: Vec<String> = theme::builtin_names()
+    .iter()
+    .map(|name| (*name).to_owned())
+    .collect();
+  let files = std::fs::read_dir(themes_dir)
+    .into_iter()
+    .flatten()
+    .flatten();
+  names.extend(files.filter_map(|entry| {
+    let path = entry.path();
+    if path.extension()? != "toml" {
+      return None;
+    }
+    path.file_stem()?.to_str().map(str::to_owned)
+  }));
+  names.sort();
+  names.dedup();
+  names
 }
 
 /// A theme ready to draw with, and what the person should be told about how it was found.
@@ -253,6 +436,23 @@ pub struct KeyPress {
 }
 
 impl KeyPress {
+  /// The press as `config.toml` and GPUI write it, such as `ctrl-shift-d` or `cmd--`.
+  pub fn binding_text(&self) -> String {
+    let modifiers = [
+      (self.ctrl, "ctrl-"),
+      (self.alt, "alt-"),
+      (self.shift, "shift-"),
+      (self.platform, "cmd-"),
+    ];
+    let mut text: String = modifiers
+      .iter()
+      .filter(|(held, _)| *held)
+      .map(|(_, name)| *name)
+      .collect();
+    text.push_str(&self.key);
+    text
+  }
+
   /// How menus write the shortcut on this platform: `⌥⌘W` on macOS, `Alt+Win+W` elsewhere.
   pub fn label(&self) -> String {
     let mac = cfg!(target_os = "macos");
@@ -312,37 +512,62 @@ pub enum Action {
   Copy,
   Paste,
   ReloadTheme,
+  /// Opens the settings window, or brings it to the front when it is open.
+  OpenSettings,
   Quit,
 }
 
+/// Every action with its name under `[keys]`, grouped as the settings window lists them: tabs,
+/// panes, folders, then the rest.
+pub const ACTIONS: [(&str, Action); 30] = [
+  ("new_tab", Action::NewTab),
+  ("close_tab", Action::CloseTab),
+  ("move_tab_up", Action::MoveTabUp),
+  ("move_tab_down", Action::MoveTabDown),
+  ("select_tab_1", Action::SelectTab(0)),
+  ("select_tab_2", Action::SelectTab(1)),
+  ("select_tab_3", Action::SelectTab(2)),
+  ("select_tab_4", Action::SelectTab(3)),
+  ("select_tab_5", Action::SelectTab(4)),
+  ("select_tab_6", Action::SelectTab(5)),
+  ("select_tab_7", Action::SelectTab(6)),
+  ("select_tab_8", Action::SelectTab(7)),
+  ("select_tab_9", Action::SelectTab(8)),
+  ("split_right", Action::SplitRight),
+  ("split_down", Action::SplitDown),
+  ("close_pane", Action::ClosePane),
+  ("zoom_pane", Action::ZoomPane),
+  ("focus_next", Action::FocusNext),
+  ("focus_prev", Action::FocusPrev),
+  ("new_folder", Action::NewFolder),
+  ("move_to_new_folder", Action::MoveToNewFolder),
+  ("toggle_folder", Action::ToggleFolder),
+  ("remove_from_folder", Action::RemoveFromFolder),
+  ("toggle_sidebar", Action::ToggleSidebar),
+  ("toggle_graph", Action::ToggleGraph),
+  ("copy", Action::Copy),
+  ("paste", Action::Paste),
+  ("reload_theme", Action::ReloadTheme),
+  ("open_settings", Action::OpenSettings),
+  ("quit", Action::Quit),
+];
+
+impl Action {
+  /// The action's name under `[keys]`, as in `split_right`.
+  pub fn name(self) -> &'static str {
+    ACTIONS
+      .iter()
+      .find(|(_, action)| *action == self)
+      .map(|(name, _)| *name)
+      .expect("every action is listed in ACTIONS")
+  }
+}
+
 fn action_named(name: &str) -> Option<Action> {
-  let action = match name {
-    "new_tab" => Action::NewTab,
-    "split_right" => Action::SplitRight,
-    "split_down" => Action::SplitDown,
-    "close_pane" => Action::ClosePane,
-    "close_tab" => Action::CloseTab,
-    "focus_next" => Action::FocusNext,
-    "focus_prev" => Action::FocusPrev,
-    "move_tab_up" => Action::MoveTabUp,
-    "move_tab_down" => Action::MoveTabDown,
-    "move_to_new_folder" => Action::MoveToNewFolder,
-    "new_folder" => Action::NewFolder,
-    "toggle_folder" => Action::ToggleFolder,
-    "remove_from_folder" => Action::RemoveFromFolder,
-    "toggle_sidebar" => Action::ToggleSidebar,
-    "toggle_graph" => Action::ToggleGraph,
-    "zoom_pane" => Action::ZoomPane,
-    "copy" => Action::Copy,
-    "paste" => Action::Paste,
-    "reload_theme" => Action::ReloadTheme,
-    "quit" => Action::Quit,
-    _ => match name.strip_prefix("select_tab_")?.parse() {
-      Ok(tab @ 1..=9) => Action::SelectTab(tab - 1),
-      _ => return None,
-    },
-  };
-  Some(action)
+  ACTIONS
+    .iter()
+    .find(|(listed, _)| *listed == name)
+    .map(|(_, action)| *action)
 }
 
 /// Parses `cmd-shift-d`, `ctrl--`, `alt-enter`.
@@ -389,6 +614,27 @@ pub struct Keymap {
   bindings: Vec<(KeyPress, Action)>,
 }
 
+/// What the person's `[keys]` says for one action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySetting {
+  /// No line: the platform's default key.
+  Default,
+  /// An empty line: no key at all.
+  Unbound,
+  Key(KeyPress),
+}
+
+impl KeySetting {
+  /// The key `action` ends up on with this setting.
+  fn press(&self, action: Action) -> Option<KeyPress> {
+    match self {
+      KeySetting::Default => Keymap::defaults().binding(action).cloned(),
+      KeySetting::Unbound => None,
+      KeySetting::Key(press) => Some(press.clone()),
+    }
+  }
+}
+
 /// An action whose binding was ignored because it used the quit key, and so fell back to its
 /// default.
 struct Restored<'a> {
@@ -400,6 +646,11 @@ struct Restored<'a> {
 }
 
 impl Keymap {
+  /// The platform's default keys, as if `config.toml` set none.
+  pub fn defaults() -> Self {
+    Config::defaults().keys
+  }
+
   /// `user_keys` are the actions the user's file sets: their keys are theirs, so a default on the
   /// same key gives way. Two bindings left on one key is an error, not a silent winner. `quit`
   /// can't be changed and no other action may use its key. Neither is an error: the binding is
@@ -500,6 +751,37 @@ impl Keymap {
       .map(|(press, _)| press)
   }
 
+  /// Gives `action` the key `setting` asks for. Any other action on that key loses it, as two
+  /// actions never share one.
+  pub fn set(&mut self, action: Action, setting: &KeySetting) {
+    let press = setting.press(action);
+    self
+      .bindings
+      .retain(|(bound, other)| *other != action && Some(bound) != press.as_ref());
+    if let Some(press) = press {
+      self.bindings.push((press, action));
+    }
+  }
+
+  /// What `[keys]` must say so `action` gets `setting`: that line, and an empty one for every
+  /// other action now on the same key, which is left with none. A key equal to the action's
+  /// default is written as the default, so the line goes away.
+  pub fn changes_for(&self, action: Action, setting: KeySetting) -> Vec<(Action, KeySetting)> {
+    let press = setting.press(action);
+    let setting = match setting {
+      KeySetting::Key(_) if press == KeySetting::Default.press(action) => KeySetting::Default,
+      setting => setting,
+    };
+    let mut changes: Vec<(Action, KeySetting)> = self
+      .bindings
+      .iter()
+      .filter(|(bound, other)| *other != action && Some(bound) == press.as_ref())
+      .map(|(_, other)| (*other, KeySetting::Unbound))
+      .collect();
+    changes.push((action, setting));
+    changes
+  }
+
   /// The action bound to exactly this key press, if any.
   pub fn action(&self, press: &KeyPress) -> Option<Action> {
     self
@@ -513,6 +795,127 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn theme_names_lists_builtins_and_user_files() {
+    let dir = std::env::temp_dir().join("visr-config-theme-names");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(dir.join("mine.toml"), "").expect("write");
+    std::fs::write(dir.join("default.toml"), "").expect("write");
+    std::fs::write(dir.join("notes.txt"), "").expect("write");
+    let names = theme_names(&dir);
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(names.contains(&"mine".to_owned()));
+    assert!(!names.contains(&"notes".to_owned()));
+    assert_eq!(names.iter().filter(|name| *name == "default").count(), 1);
+    assert!(
+      theme::builtin_names()
+        .iter()
+        .all(|built_in| names.iter().any(|n| n == built_in))
+    );
+  }
+
+  #[test]
+  fn theme_names_without_a_folder_is_just_the_builtins() {
+    let names = theme_names(Path::new("/definitely/not/here"));
+    assert_eq!(names.len(), theme::builtin_names().len());
+  }
+
+  #[test]
+  fn no_wallpaper_table_means_no_wallpaper() {
+    assert_eq!(Config::parse("").expect("valid").wallpaper, None);
+  }
+
+  #[test]
+  fn wallpaper_table_is_read_with_defaults() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a/b.png\"\n").expect("valid");
+    assert_eq!(
+      config.wallpaper,
+      Some(Wallpaper {
+        image: "/a/b.png".into(),
+        dim: 0.0,
+      })
+    );
+  }
+
+  #[test]
+  fn wallpaper_dim_out_of_range_is_clamped_and_reported() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a.png\"\ndim = 3.0\n").expect("valid");
+    assert_eq!(config.wallpaper.expect("set").dim, 1.0);
+    assert!(config.messages.iter().any(|m| m.contains("wallpaper.dim")));
+  }
+
+  #[test]
+  fn wallpaper_dim_nan_is_reported_and_becomes_zero() {
+    let config = Config::parse("[wallpaper]\nimage = \"/a.png\"\ndim = nan\n").expect("valid");
+    assert_eq!(config.wallpaper.expect("set").dim, 0.0);
+    assert!(config.messages.iter().any(|m| m.contains("wallpaper.dim")));
+  }
+
+  #[test]
+  fn no_window_table_keeps_the_window_opaque() {
+    assert_eq!(
+      Config::parse("").expect("valid").window,
+      WindowLook::default()
+    );
+  }
+
+  #[test]
+  fn window_table_is_read() {
+    let config = Config::parse("[window]\nopacity = 0.6\nblur = true\n").expect("valid");
+    assert_eq!(
+      config.window,
+      WindowLook {
+        opacity: Some(0.6),
+        blur: true,
+      }
+    );
+    assert!(config.messages.is_empty());
+  }
+
+  #[test]
+  fn only_an_opacity_below_one_is_see_through() {
+    let look = |opacity| WindowLook {
+      opacity,
+      blur: false,
+    };
+    assert_eq!(look(None).see_through(), None);
+    assert_eq!(look(Some(1.0)).see_through(), None);
+    assert_eq!(look(Some(0.6)).see_through(), Some(0.6));
+    assert_eq!(look(Some(0.0)).see_through(), Some(0.0));
+  }
+
+  #[test]
+  fn window_opacity_out_of_range_is_clamped_and_reported() {
+    let config = Config::parse("[window]\nopacity = 1.5\n").expect("valid");
+    assert_eq!(config.window.opacity, Some(1.0));
+    assert!(config.messages.iter().any(|m| m.contains("window.opacity")));
+  }
+
+  #[test]
+  fn window_opacity_nan_is_reported_and_ignored() {
+    let config = Config::parse("[window]\nopacity = nan\n").expect("valid");
+    assert_eq!(config.window.opacity, None);
+    assert!(config.messages.iter().any(|m| m.contains("window.opacity")));
+  }
+
+  #[test]
+  fn wallpaper_without_an_image_is_an_error() {
+    assert!(Config::parse("[wallpaper]\ndim = 0.5\n").is_err());
+  }
+
+  #[test]
+  fn relative_wallpaper_path_resolves_against_the_config_folder() {
+    let dir = std::env::temp_dir().join("visr-config-wallpaper-rel");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "[wallpaper]\nimage = \"wallpapers/x.png\"\n").expect("write");
+    let config = Config::load(&path).expect("valid");
+    assert_eq!(
+      config.wallpaper.expect("set").image,
+      dir.join("wallpapers/x.png")
+    );
+  }
 
   const DEFAULT_FILES: [(&str, &str); 2] = [
     ("macos", include_str!("../defaults/macos.toml")),
@@ -547,14 +950,25 @@ mod tests {
   }
 
   #[test]
-  fn graph_actions_have_a_default_key_on_every_platform() {
+  fn open_settings_has_a_default_key_on_every_platform() {
+    for (platform, file) in DEFAULT_FILES {
+      assert!(action_named("open_settings").is_some());
+      assert!(
+        default_keys(file).contains_key("open_settings"),
+        "{platform} has no key for open_settings"
+      );
+    }
+  }
+
+  #[test]
+  fn every_listed_action_has_a_default_key_and_one_name() {
     for (platform, file) in DEFAULT_FILES {
       let keys = default_keys(file);
-      assert!(action_named("toggle_graph").is_some());
-      assert!(
-        keys.contains_key("toggle_graph"),
-        "{platform} has no key for toggle_graph"
-      );
+      assert_eq!(keys.len(), ACTIONS.len(), "{platform}");
+      for (name, action) in ACTIONS {
+        assert!(keys.contains_key(name), "{platform} has no key for {name}");
+        assert_eq!(action.name(), name);
+      }
     }
   }
 
@@ -576,5 +990,14 @@ mod tests {
         seen.push((press, name));
       }
     }
+  }
+
+  #[test]
+  fn every_weight_reads_back_by_its_name() {
+    for weight in Weight::ALL {
+      let text = format!("[font]\nweight = \"{}\"\n", weight.name());
+      assert_eq!(Config::parse(&text).expect("valid").font.weight, weight);
+    }
+    assert_eq!(Config::defaults().font.weight, Weight::Regular);
   }
 }

@@ -21,16 +21,16 @@ use app_state::{
 use config::{Action, Config, KeyPress, LoadedTheme, ThemeChoice};
 use gpui::{
   AnyElement, App, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Hsla, KeyDownEvent,
-  MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-  ScrollWheelEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div,
-  point, prelude::*, px, relative, rgb,
+  MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
+  ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas, deferred,
+  div, img, point, prelude::*, px, relative, rgb,
 };
 use hc_client::{Client, Notice};
 use hc_proto::types::{
   Change, RemoveResult, RunParams, Size, SubscribeResult, TemplateInfo, Terminal, TerminalParams,
   TerminalState,
 };
-use ui::colors::Colors;
+use ui::colors::{Colors, chrome_opacity, dim_overlay, glass, layer_opacity};
 use ui::icons::{
   ICON_CODE, ICON_ELLIPSIS, ICON_EXPAND, ICON_FOLDER, ICON_FOLDER_OPENED, ICON_FONT, ICON_RESTORE,
   ICON_SOURCE_CONTROL, ICON_TERMINAL, ShellColors, StackColors, close_icon, glyph_icon, plus_icon,
@@ -40,35 +40,44 @@ use ui::menu::{MenuColors, menu_item, menu_item_icon, menu_separator};
 use ui::motion::{self, Tween};
 use ui::text_field::{FieldEvent, TextField, TextFieldColors};
 use ui::tokens::{
-  DIVIDER_WIDTH, DROP_MARKER_HEIGHT, HEADER_PADDING, ICON_BOX, LINE_GAP, MENU_MAX_WIDTH,
-  MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_BORDER_WIDTH, PANE_CHROME_HEIGHT, PANE_CHROME_WIDTH,
-  PANE_EDGE, PANE_HEADER_HEIGHT, PANE_PADDING_BOTTOM, PANE_PADDING_LEFT, PANE_RADIUS, ROW_HEIGHT,
-  ROW_INSET, ROW_TEXT_SIZE, TITLEBAR_BUTTON, TITLEBAR_HEIGHT, TITLEBAR_NUDGE, TOGGLE_GAP,
-  TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
+  DIVIDER_WIDTH, DROP_MARKER_HEIGHT, GLASS_ALPHA, HEADER_PADDING, ICON_BOX, LINE_GAP,
+  MENU_MAX_WIDTH, MENU_MIN_WIDTH, MENU_WINDOW_MARGIN, PANE_BORDER_WIDTH, PANE_CHROME_HEIGHT,
+  PANE_CHROME_WIDTH, PANE_EDGE, PANE_HEADER_HEIGHT, PANE_INNER_RADIUS, PANE_PADDING_BOTTOM,
+  PANE_PADDING_LEFT, PANE_RADIUS, ROW_HEIGHT, ROW_INSET, ROW_TEXT_SIZE, TITLEBAR_BUTTON,
+  TITLEBAR_HEIGHT, TITLEBAR_NUDGE, TOGGLE_GAP, TOGGLE_LEFT, TOGGLE_TOP, WINDOW_GAP,
 };
 
 mod actions;
+mod appearance;
+mod appearance_view;
+mod appearance_write;
 mod changes;
 mod config_watch;
 mod drag;
 mod files;
+mod font_view;
 mod graph;
+mod keys_view;
 mod panel;
 mod panes;
 mod reload;
 mod render;
 mod resize;
 mod session;
+mod settings;
 mod sidebar;
 mod sidebar_menu;
 mod toolbar;
+mod updates;
 
+use appearance_write::Pending;
 use changes::GitView;
 use config_watch::ConfigWatch;
 use drag::{DraggedLine, DropEdge, drag_preview, drop_marker, drop_outline};
 use graph::{GraphEffect, graph_effect};
 use panel::{OutputLook, PANEL_WIDTH, Panel, PanelSwitch, TreeState};
 use resize::{Edge, EdgeDrag};
+pub(crate) use settings::open_settings;
 use sidebar::visible_keys;
 use toolbar::{TOOLBAR_HEIGHT, ToolbarMenu};
 
@@ -79,6 +88,7 @@ use crate::input;
 use crate::notice;
 use crate::system_appearance;
 use crate::terminal_view::{Output, PaneFocused, TerminalColors, TerminalView, hsla};
+use crate::wallpaper;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -164,8 +174,37 @@ pub(crate) struct Workspace {
   config_error: Option<String>,
   /// What the applied config and theme left out, in full sentences.
   theme_notice: Option<SharedString>,
+  /// The configured wallpaper, decoded and ready to draw; `None` while loading or when it failed.
+  wallpaper: Option<Arc<RenderImage>>,
+  /// The image path `wallpaper` was last loaded for, so an unrelated config change doesn't decode
+  /// it again.
+  wallpaper_source: Option<PathBuf>,
+  /// Why the wallpaper couldn't be loaded, as a full sentence.
+  wallpaper_error: Option<SharedString>,
+  /// The wallpaper being decoded; a newer one replaces it.
+  _wallpaper_load: Option<Task<()>>,
+  /// The theme in use, with the person's unsaved edits. `None` until one is applied or the
+  /// settings window reads it from disk.
+  theme: Option<theme::Theme>,
+  /// What the Appearance settings changed in memory and have yet to write.
+  appearance_pending: Pending,
+  /// Why the Appearance settings couldn't save, as a full sentence; cleared by the next save that
+  /// works.
+  appearance_notice: Option<SharedString>,
+  /// Waits for the changes to stop, then writes them.
+  _appearance_debounce: Option<Task<()>>,
+  /// The write under way. It is never replaced while it runs, or a change would be lost.
+  _appearance_write: Option<Task<()>>,
+  /// The file picker and the copy of the image it returned.
+  _appearance_choose: Option<Task<()>>,
+  /// The window background and blur last put on the window, so a slider drag that changes neither
+  /// makes no native call.
+  applied_look: Option<(gpui::WindowBackgroundAppearance, bool)>,
   /// The connection to the core dropped and a new one is being tried.
   reconnecting: bool,
+  /// The latest herdr-core release, once the look at startup found one that runs here.
+  latest_core: Option<crate::setup::manifest::Plan>,
+  _core_check: Option<Task<()>>,
   menu: Option<SidebarMenu>,
   toolbar_menu: Option<ToolbarMenu>,
   /// Where the toolbar's menu button was laid out, for the menu to open from.
@@ -361,7 +400,20 @@ impl Workspace {
       config,
       config_error,
       theme_notice,
+      wallpaper: None,
+      wallpaper_source: None,
+      wallpaper_error: None,
+      _wallpaper_load: None,
+      theme: None,
+      appearance_pending: Pending::default(),
+      appearance_notice: None,
+      _appearance_debounce: None,
+      _appearance_write: None,
+      _appearance_choose: None,
+      applied_look: None,
       reconnecting: false,
+      latest_core: None,
+      _core_check: None,
       menu: None,
       toolbar_menu: None,
       more_bounds: Rc::default(),
@@ -410,8 +462,30 @@ impl Workspace {
     workspace.remove_clean_exits();
     workspace.changed(window, cx);
     workspace.check_config(window, cx);
+    workspace.load_wallpaper(cx);
+    workspace.apply_window_look(window);
     workspace.follow_system_appearance(window, cx);
+    workspace.check_core_update(cx);
     workspace
+  }
+
+  /// Puts the configured `[window]` look on the window: its background and, on macOS, the blur
+  /// radius of what shows through, which an opaque window has none of. Does nothing when neither
+  /// changed since the last call.
+  fn apply_window_look(&mut self, window: &Window) {
+    let look = self.config.window;
+    let background = crate::window_background(&look);
+    let blur = look.see_through().is_some() && look.blur;
+    let previous = self.applied_look.replace((background, blur));
+    if previous.map(|(background, _)| background) != Some(background) {
+      window.set_background_appearance(background);
+    }
+    #[cfg(target_os = "macos")]
+    if previous.map(|(_, blur)| blur) != Some(blur)
+      && let Some(native) = crate::stay_above::NativeWindow::of(window)
+    {
+      crate::stay_above::set_blur(native, blur);
+    }
   }
 
   /// With no theme named in `config.toml`, swaps both built-in themes in at once: the globals
@@ -441,13 +515,17 @@ impl Workspace {
         .await;
       let _ = this.update(cx, |workspace, cx| {
         workspace.theme_notice = notice(&config_messages, &loaded.messages);
-        workspace.apply_theme(&loaded.theme, cx);
+        let theme = workspace
+          .appearance_pending
+          .overlay_theme(&workspace.config.theme, loaded.theme);
+        workspace.apply_theme(&theme, cx);
       });
     }));
   }
 
   /// Installs `theme` for the chrome and every terminal, and repaints once.
   fn apply_theme(&mut self, theme: &theme::Theme, cx: &mut Context<Self>) {
+    self.theme = Some(theme.clone());
     ui::colors::install(&theme.ui, cx);
     cx.set_global(TerminalColors::new(&theme.terminal));
     let palette = TerminalColors::palette(cx);

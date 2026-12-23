@@ -161,7 +161,7 @@ impl Workspace {
       return;
     };
     // The sidebar's own font, not the terminal's.
-    let family = window.text_style().font_family;
+    let family = crate::ui_font_family(window, cx);
     let colors = Colors::active(cx);
     let field_colors = TextFieldColors {
       text: colors.text,
@@ -586,7 +586,7 @@ impl Workspace {
     // template squeezed out of the tail could not be scrolled to.
     let tail = div()
       .relative()
-      .flex_grow()
+      .flex_grow(1.0)
       .flex_shrink_0()
       .min_h(px(ROW_HEIGHT))
       .flex()

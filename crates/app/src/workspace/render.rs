@@ -97,12 +97,12 @@ impl Render for Workspace {
       && self.renaming.is_none()
       && !self.focus_handle.contains_focused(window, cx)
     {
-      window.focus(&self.focus_handle);
+      window.focus(&self.focus_handle, cx);
     }
     // The graph hides the panes, so the window holds the keyboard and no key reaches a hidden
     // terminal. `is_focused`, since `contains_focused` is also true while a pane holds it.
     if self.graph_open() && self.renaming.is_none() && !self.focus_handle.is_focused(window) {
-      window.focus(&self.focus_handle);
+      window.focus(&self.focus_handle, cx);
     }
     let config_error = self.config_error.as_ref().map(|error| {
       banner(
@@ -114,20 +114,39 @@ impl Render for Workspace {
       .theme_notice
       .clone()
       .map(|notice| banner(notice, colors));
+    let wallpaper_notice = self
+      .wallpaper_error
+      .clone()
+      .map(|notice| banner(notice, colors));
+    let appearance_notice = self
+      .appearance_notice
+      .clone()
+      .map(|notice| banner(notice, colors));
     let reconnecting = self
       .reconnecting
       .then(|| banner("Lost the connection to herdr-core. Reconnecting…", colors));
+    // A see-through window paints the terminals' background once, behind everything, so a pane
+    // shows at the terminals' opacity. The sidebar and side panel add a layer of the window's color
+    // over it, which makes them always more opaque than the panes.
+    let see_through = self.config.window.see_through();
+    let base = see_through.map_or(colors.surface, |opacity| {
+      glass(hsla(TerminalColors::palette(cx).background), opacity)
+    });
+    let chrome = see_through.map(|opacity| {
+      glass(
+        colors.surface,
+        layer_opacity(opacity, chrome_opacity(opacity)),
+      )
+    });
     let main = div()
       .flex_1()
       .min_w_0()
       .h_full()
       .flex()
       .flex_col()
-      .pb(px(WINDOW_GAP))
-      .pr(px(WINDOW_GAP))
-      .pt(px(WINDOW_GAP))
-      // Hidden, the sidebar leaves the same margin the other edges have.
-      .pl(px(WINDOW_GAP * (1.0 - shown)))
+      // The same margin on every edge, the sidebar's and the side panel's included, so the panes
+      // stand apart from them as from the window's edges.
+      .p(px(WINDOW_GAP))
       .child(
         div()
           .relative()
@@ -141,11 +160,14 @@ impl Render for Workspace {
       .children(reconnecting)
       .children(config_error)
       .children(theme_notice)
+      .children(wallpaper_notice)
+      .children(appearance_notice)
       // The toolbar is drawn over the window's corner; this keeps its room.
       .when(self.layout.focused().is_some(), |main| {
         main.child(div().h(px(TOOLBAR_HEIGHT)).flex_none())
       });
     div()
+      .when_some(crate::ui_font(cx), |root, family| root.font_family(family))
       .track_focus(&self.focus_handle)
       .capture_key_down(cx.listener(Self::on_key_down))
       .on_mouse_move(cx.listener(Self::on_drag_move))
@@ -153,7 +175,7 @@ impl Render for Workspace {
       .relative()
       .flex()
       .size_full()
-      .bg(colors.surface)
+      .bg(base)
       .text_color(colors.text)
       .when(shown > 0.0, |root| {
         root.child(
@@ -162,6 +184,7 @@ impl Render for Workspace {
             .h_full()
             .flex_none()
             .overflow_hidden()
+            .when_some(chrome, |sidebar, chrome| sidebar.bg(chrome))
             .child(self.render_sidebar(&items, cx)),
         )
       })
@@ -173,6 +196,7 @@ impl Render for Workspace {
             .h_full()
             .flex_none()
             .overflow_hidden()
+            .when_some(chrome, |panel, chrome| panel.bg(chrome))
             .child(
               div()
                 .w(px(self.panel_drawn))
@@ -207,13 +231,16 @@ impl Render for Workspace {
           .child(self.sidebar_toggle(cx)),
       )
       .when(!self.entrance.done(now), |root| {
+        // The cover is the window's own background, so in a see-through window it is as
+        // see-through as the panes and they fade in from there, not from nothing. An opaque cover
+        // would flash a solid frame the window never shows otherwise.
         root.child(
           div()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .bg(colors.surface)
+            .bg(base)
             .opacity(1.0 - self.entrance.value(now)),
         )
       })

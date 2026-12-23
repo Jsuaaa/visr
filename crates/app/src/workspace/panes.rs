@@ -106,7 +106,7 @@ impl Workspace {
       } => {
         let axis = *axis;
         let horizontal = axis == Axis::Horizontal;
-        let ratio = self.moving_ratio(&path).unwrap_or(*ratio);
+        let (ratio, divider_width) = self.moving_split(&path).unwrap_or((*ratio, DIVIDER_WIDTH));
         let first_path = [path.as_slice(), &[Branch::First]].concat();
         let (top, left) = edges;
         let second_edges = if horizontal {
@@ -125,10 +125,10 @@ impl Workspace {
           .id(path_id("divider", &path))
           .flex_none()
           .when(horizontal, |divider| {
-            divider.w(px(DIVIDER_WIDTH)).h_full().cursor_col_resize()
+            divider.w(px(divider_width)).h_full().cursor_col_resize()
           })
           .when(!horizontal, |divider| {
-            divider.h(px(DIVIDER_WIDTH)).w_full().cursor_row_resize()
+            divider.h(px(divider_width)).w_full().cursor_row_resize()
           })
           .on_mouse_down(
             MouseButton::Left,
@@ -314,22 +314,73 @@ impl Workspace {
           workspace.changed(window, cx);
         }),
       );
+    let background = hsla(palette.background);
+    let wallpaper = self.wallpaper.clone().zip(
+      self
+        .config
+        .wallpaper
+        .as_ref()
+        .map(|wallpaper| wallpaper.dim),
+    );
+    let border = if is_focused {
+      colors.border_focused
+    } else {
+      colors.border
+    };
+    let see_through = self.config.window.see_through();
+    // The zoomed card needs an opaque backing so text from the panes below cannot show through.
+    // Other see-through cards get their background from the window itself.
+    let fill = if zoomed && see_through.is_some() {
+      Some(Hsla {
+        a: 1.0,
+        ..background
+      })
+    } else {
+      (see_through.is_none() && wallpaper.is_none()).then_some(background)
+    };
+    // An opaque window keeps the wallpaper's usual glass, whether `opacity` is missing or 1.
+    let wallpaper_glass = see_through.unwrap_or(GLASS_ALPHA);
+    // Over a wallpaper each card draws the image itself, so the gaps between panes show what is
+    // behind the cards. The terminal's background goes on top, see-through, so it is the same
+    // under the header and the screen. GPUI crops a cover-fit image to the element and rounds it
+    // there, so the image follows the card's inner curve and the card's border, painted after its
+    // children, covers the seam.
+    let layers = wallpaper.map(|(image, dim)| {
+      let layer = || {
+        div()
+          .absolute()
+          .top_0()
+          .left_0()
+          .size_full()
+          .rounded(px(PANE_INNER_RADIUS))
+      };
+      [
+        img(image)
+          .absolute()
+          .top_0()
+          .left_0()
+          .size_full()
+          .rounded(px(PANE_INNER_RADIUS))
+          .object_fit(ObjectFit::Cover)
+          .into_any_element(),
+        layer().bg(dim_overlay(dim)).into_any_element(),
+        layer()
+          .bg(glass(background, wallpaper_glass))
+          .into_any_element(),
+      ]
+    });
     div()
+      .relative()
       .size_full()
       .flex()
       .flex_col()
       .overflow_hidden()
       .rounded(px(PANE_RADIUS))
       .border(px(PANE_BORDER_WIDTH))
-      .border_color(if is_focused {
-        colors.border_focused
-      } else {
-        colors.border
-      })
-      .bg(hsla(palette.background))
-      .when(!zoomed, |card| {
-        card.relative().child(self.measure_pane(address))
-      })
+      .border_color(border)
+      .when_some(fill, |card, fill| card.bg(fill))
+      .children(layers.into_iter().flatten())
+      .when(!zoomed, |card| card.child(self.measure_pane(address)))
       .child(header)
       .child(
         div()
@@ -374,18 +425,21 @@ impl Workspace {
     )
   }
 
-  /// The ratio a split is drawn at while it eases in.
-  pub(super) fn moving_ratio(&self, path: &[Branch]) -> Option<f32> {
+  /// The ratio and divider width a split is drawn at while it opens or closes. The divider grows
+  /// and shrinks with the pane, so the pane that stays ends at its full size instead of jumping by
+  /// the divider's width when the split is gone.
+  pub(super) fn moving_split(&self, path: &[Branch]) -> Option<(f32, f32)> {
     let now = Instant::now();
     let active = self.layout.active_tab;
     if let Some(closing) = &self.closing_pane
       && closing.tab == active
       && closing.path == path
     {
-      return Some(closing.tween.value(now));
+      let shown = 1.0 - closing.tween.eased(now);
+      return Some((closing.tween.value(now), DIVIDER_WIDTH * shown));
     }
     let (tab, moving, tween) = self.split_motion.as_ref()?;
-    (*tab == active && moving == path).then(|| tween.value(now))
+    (*tab == active && moving == path).then(|| (tween.value(now), DIVIDER_WIDTH * tween.eased(now)))
   }
 
   /// The pane zoomed in the active tab, while it still is.
