@@ -113,7 +113,11 @@ impl Workspace {
           self.changed(window, cx);
           return;
         }
-        GraphEffect::CloseGraphFirst => self.close_graph(),
+        GraphEffect::CloseGraphFirst => {
+          self.close_graph();
+          // Not every action below ends in `changed`, and the terminal takes the keyboard back.
+          self.sync_panes(window, cx);
+        }
         GraphEffect::Ignored => return,
         GraphEffect::Unaffected => {}
       }
@@ -286,7 +290,7 @@ impl Workspace {
   }
 
   /// Draws the terminals `pixels` away from the config's font size, as far as sizes go.
-  fn zoom_font(&mut self, pixels: f32, window: &mut Window, cx: &mut Context<Self>) {
+  pub(super) fn zoom_font(&mut self, pixels: f32, window: &mut Window, cx: &mut Context<Self>) {
     // What was really added, so the way back from a limit starts at once.
     self.font_zoom = self.config.font.resized(pixels).size - self.config.font.size;
     self.show_font(window, cx);

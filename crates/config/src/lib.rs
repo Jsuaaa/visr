@@ -126,7 +126,7 @@ impl FontConfig {
     }
     Self {
       size,
-      line_height: (self.line_height * size / self.size).round(),
+      line_height: (self.line_height * size / self.size).round().max(1.0),
       ..self.clone()
     }
   }
@@ -1212,6 +1212,12 @@ mod tests {
     assert_eq!((bigger.size, bigger.line_height), (28.0, 36.0));
     assert_eq!(font.resized(-100.0).size, *FONT_SIZE_RANGE.start());
     assert_eq!(font.resized(1000.0).size, *FONT_SIZE_RANGE.end());
+    let flat = FontConfig {
+      size: 32.0,
+      line_height: 1.0,
+      ..font
+    };
+    assert_eq!(flat.resized(-17.0).line_height, 1.0);
   }
 
   #[test]

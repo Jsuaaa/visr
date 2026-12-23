@@ -143,13 +143,14 @@ pub(crate) fn left_out_message(names: &[String]) -> Option<String> {
   }
 }
 
-/// Whether cmd would put a variable's value in the path, which it does even inside quotes. Other
-/// names between percent signs, as in `a%20b%20c.png`, stay as they are.
-fn names_a_variable(path: &str) -> bool {
+/// Whether cmd could take part of the path for a variable, which it replaces even inside quotes.
+/// The shell's variables can't be seen from here, so any name between percent signs counts, except
+/// one that starts with a digit or a space, as in `a%20b%20c.png`: nobody names a variable so.
+fn may_name_a_variable(path: &str) -> bool {
   let mut parts = path.split('%').skip(1).peekable();
   while let Some(part) = parts.next() {
     // The last part has no percent sign after it.
-    if parts.peek().is_some() && !part.is_empty() && std::env::var_os(part).is_some() {
+    if parts.peek().is_some() && part.starts_with(|c: char| !c.is_ascii_digit() && c != ' ') {
       return true;
     }
   }
@@ -175,23 +176,11 @@ fn quoted_path(path: &Path, platform: Platform) -> Option<String> {
       }
       quoted
     }
-    Platform::Windows if names_a_variable(path) => return None,
-    // PowerShell expands these inside double quotes, and takes curly quotes for straight ones.
-    // Only single quotes keep them as they are, and cmd doesn't know those: there, what follows
-    // an & would run.
+    Platform::Windows if may_name_a_variable(path) => return None,
+    // PowerShell expands these inside double quotes, and takes curly quotes for straight ones. The
+    // single quotes that would keep them mean nothing to cmd, which would split the path at spaces.
     Platform::Windows if path.contains(['$', '`', '\u{201c}', '\u{201d}', '\u{201e}']) => {
-      if path.contains(['&', '|', '<', '>', '^', '%']) {
-        return None;
-      }
-      let mut quoted = String::from("'");
-      for c in path.chars() {
-        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
-          quoted.push(c);
-        }
-        quoted.push(c);
-      }
-      quoted.push('\'');
-      quoted
+      return None;
     }
     Platform::Windows
       if path.contains(|c: char| !c.is_alphanumeric() && !r"\/:._-~".contains(c)) =>
@@ -333,21 +322,27 @@ mod tests {
       r#"C:\a\b.png "C:\a b\c.png" "#
     );
     assert_eq!(
-      typed(&[r"C:\$(x)'s.png"], Platform::Windows),
-      r"'C:\$(x)''s.png' "
+      typed(&[r"C:\it's.png"], Platform::Windows),
+      r#""C:\it's.png" "#
     );
     assert_eq!(
       typed(&[r"C:\a&calc&.png"], Platform::Windows),
       r#""C:\a&calc&.png" "#
     );
-    // No quotes keep this one from running calc in both PowerShell and cmd.
+    // No quotes keep these as they are in both PowerShell and cmd.
     assert_eq!(
-      typed(&[r"C:\a$&calc&.png", r"C:\b.png"], Platform::Windows),
+      typed(
+        &[r"C:\a$&calc&.png", r"C:\a$b c.png", r"C:\b.png"],
+        Platform::Windows
+      ),
       r"C:\b.png "
     );
     // Quotes don't keep cmd from expanding a variable, but this one only looks like it has some.
     assert_eq!(
-      typed(&[r"C:\%PATH%.png", r"C:\a%20b%20c.png"], Platform::Windows),
+      typed(
+        &[r"C:\%DROPVAR%.png", r"C:\a%20b%20c.png"],
+        Platform::Windows
+      ),
       r#""C:\a%20b%20c.png" "#
     );
     // A line break would run what was typed before it.
