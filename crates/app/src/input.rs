@@ -143,20 +143,6 @@ pub(crate) fn left_out_message(names: &[String]) -> Option<String> {
   }
 }
 
-/// Whether cmd could take part of the path for a variable, which it replaces even inside quotes.
-/// The shell's variables can't be seen from here, so any name between percent signs counts, except
-/// one that starts with a digit or a space, as in `a%20b%20c.png`: nobody names a variable so.
-fn may_name_a_variable(path: &str) -> bool {
-  let mut parts = path.split('%').skip(1).peekable();
-  while let Some(part) = parts.next() {
-    // The last part has no percent sign after it.
-    if parts.peek().is_some() && part.starts_with(|c: char| !c.is_ascii_digit() && c != ' ') {
-      return true;
-    }
-  }
-  false
-}
-
 /// A path as one word of a shell command. `None` when it can't be typed safely: a control
 /// character in a name, such as a line break, would act as a key press, and on Windows some names
 /// have no quoting that both PowerShell and cmd respect.
@@ -176,7 +162,9 @@ fn quoted_path(path: &Path, platform: Platform) -> Option<String> {
       }
       quoted
     }
-    Platform::Windows if may_name_a_variable(path) => return None,
+    // Between two percent signs cmd sees a variable, which it replaces even inside quotes. The ones
+    // the shell has can't be seen from here.
+    Platform::Windows if path.matches('%').count() > 1 => return None,
     // PowerShell expands these inside double quotes, and takes curly quotes for straight ones. The
     // single quotes that would keep them mean nothing to cmd, which would split the path at spaces.
     Platform::Windows if path.contains(['$', '`', '\u{201c}', '\u{201d}', '\u{201e}']) => {
@@ -337,13 +325,13 @@ mod tests {
       ),
       r"C:\b.png "
     );
-    // Quotes don't keep cmd from expanding a variable, but this one only looks like it has some.
+    // Quotes don't keep cmd from expanding a variable, and any name can be one.
     assert_eq!(
       typed(
-        &[r"C:\%DROPVAR%.png", r"C:\a%20b%20c.png"],
+        &[r"C:\%DROPVAR%.png", r"C:\a%20b%20c.png", r"C:\50%.png"],
         Platform::Windows
       ),
-      r#""C:\a%20b%20c.png" "#
+      r#""C:\50%.png" "#
     );
     // A line break would run what was typed before it.
     assert_eq!(
