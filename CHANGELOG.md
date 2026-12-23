@@ -13,6 +13,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open the latest notification with Cmd+J / Ctrl+Shift+J
 - Pick the sound of a notification, or none, in Settings → Notifications
 - Choose what Visr tells you about in Settings → Notifications or a `[notifications]` table in `config.toml`
+- Choose the folder new terminals open in, in Settings → Appearance or with `new_terminal_folder` in
+  `config.toml`; it is your home folder until you do
+
+### Changed
+
+- A folder shows its graph button only while an agent runs in it
+- A sidebar folder's + button opens its terminal where that folder's terminals are working
+
+### Fixed
+
+- A graph card's tooltip no longer stays behind while the card is dragged
 
 ## [0.4.0] - 2026-12-23
 

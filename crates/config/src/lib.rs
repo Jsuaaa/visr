@@ -13,8 +13,8 @@ use toml::{Table, Value};
 mod edit;
 
 pub use edit::{
-  set_font, set_graph_view, set_keys, set_notifications, set_theme_choices, set_ui_font,
-  set_wallpaper, set_window,
+  set_font, set_graph_view, set_keys, set_new_terminal_folder, set_notifications,
+  set_theme_choices, set_ui_font, set_wallpaper, set_window,
 };
 
 const COMMON_DEFAULTS: &str = include_str!("../defaults/common.toml");
@@ -55,6 +55,9 @@ pub struct Config {
   pub graph_view: bool,
   /// What Visr tells the person about, from the `[notifications]` table.
   pub notifications: Notifications,
+  /// Where a terminal starts when nothing else says so, from `new_terminal_folder`. `None` is the
+  /// home folder.
+  pub new_terminal_folder: Option<PathBuf>,
   /// What was left out of the file, ready to show to the person. Empty when all of it applied.
   pub messages: Vec<String>,
 }
@@ -324,6 +327,7 @@ struct RawConfig {
   window: Option<RawWindow>,
   graph_view: Option<bool>,
   notifications: Option<RawNotifications>,
+  new_terminal_folder: Option<PathBuf>,
 }
 
 impl Config {
@@ -415,6 +419,9 @@ impl Config {
       window,
       graph_view: raw.graph_view.unwrap_or(true),
       notifications,
+      new_terminal_folder: raw
+        .new_terminal_folder
+        .filter(|folder| !folder.as_os_str().is_empty()),
       messages,
     })
   }
@@ -426,6 +433,9 @@ impl Config {
         if let (Some(wallpaper), Some(folder)) = (&mut config.wallpaper, path.parent()) {
           // A relative image path is read from the config's own folder, so the file moves with it.
           wallpaper.image = folder.join(&wallpaper.image);
+        }
+        if let (Some(start), Some(folder)) = (&mut config.new_terminal_folder, path.parent()) {
+          *start = folder.join(expand_home(start, std::env::home_dir()));
         }
         for message in &mut config.messages {
           *message = format!("In {}, {message}", path.display());
@@ -474,6 +484,14 @@ impl Config {
 fn single_theme(text: &str) -> Option<String> {
   let table = parse_table(text).ok()?;
   Some(table.get("theme")?.as_str()?.to_string())
+}
+
+/// `path` with a leading `~` replaced by the home folder, as a shell would read it.
+fn expand_home(path: &Path, home: Option<PathBuf>) -> PathBuf {
+  match (path.strip_prefix("~"), home) {
+    (Ok(rest), Some(home)) => home.join(rest),
+    _ => path.to_path_buf(),
+  }
 }
 
 /// `VISR_CONFIG`, else `~/.config/visr/config.toml`, or `%APPDATA%\visr\config.toml` on Windows.
@@ -1206,6 +1224,15 @@ mod tests {
   #[test]
   fn wallpaper_without_an_image_is_an_error() {
     assert!(Config::parse("[wallpaper]\ndim = 0.5\n").is_err());
+  }
+
+  #[test]
+  fn a_leading_tilde_is_the_home_folder() {
+    let expand = |path: &str| expand_home(Path::new(path), Some(PathBuf::from("/home/ana")));
+    assert_eq!(expand("~"), Path::new("/home/ana"));
+    assert_eq!(expand("~/code"), Path::new("/home/ana/code"));
+    assert_eq!(expand("/srv/~/code"), Path::new("/srv/~/code"));
+    assert_eq!(expand("~ana/code"), Path::new("~ana/code"));
   }
 
   #[test]

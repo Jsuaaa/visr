@@ -430,6 +430,21 @@ impl Workspace {
     shown.then(|| self.graph_button(Scope::Row(first), cx))
   }
 
+  /// The graph button of a folder with an agent to show, or whose graph is open, so it can be
+  /// closed from here. Without it its place stays empty, so nothing moves when an agent starts.
+  fn folder_graph_button(&self, folder: &SidebarFolder, cx: &mut Context<Self>) -> AnyElement {
+    let scope = Scope::Folder(folder.id);
+    if self.shows_graph_of(&scope)
+      || app_state::graph::has_agents(&folder.rows, &self.terminals, graph::runs_agent)
+    {
+      return self.graph_button(scope, cx);
+    }
+    div()
+      .w(px(SIDEBAR_ACTION_SIZE))
+      .flex_none()
+      .into_any_element()
+  }
+
   pub(super) fn render_tab_row(
     &self,
     entry: &Entry,
@@ -554,7 +569,7 @@ impl Workspace {
       graph_button: self
         .config
         .graph_view
-        .then(|| self.graph_button(Scope::Folder(id), cx)),
+        .then(|| self.folder_graph_button(folder, cx)),
     };
     self.sidebar_row(content, cx)
   }

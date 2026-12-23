@@ -35,6 +35,8 @@ pub(super) struct Pending {
   pub(super) graph_view: Option<bool>,
   /// What to tell the person about, as set in the Notifications section.
   pub(super) notifications: Option<Notifications>,
+  /// Where new terminals should start, `Some(None)` for the home folder.
+  pub(super) new_terminal_folder: Option<Option<PathBuf>>,
   /// The terminal font as set in the Font section.
   pub(super) font: Option<FontConfig>,
   /// The family for the rest of the app, `Some(None)` for the system's.
@@ -68,6 +70,9 @@ impl Pending {
     }
     if let Some(on) = self.notifications {
       config.notifications = on;
+    }
+    if let Some(folder) = &self.new_terminal_folder {
+      config.new_terminal_folder = folder.clone();
     }
     if let Some(font) = &self.font {
       config.font = font.clone();
@@ -120,6 +125,9 @@ impl Pending {
     }
     if self.notifications.is_none() {
       self.notifications = failed.notifications;
+    }
+    if self.new_terminal_folder.is_none() {
+      self.new_terminal_folder = failed.new_terminal_folder;
     }
     if self.font.is_none() {
       self.font = failed.font;
@@ -197,6 +205,10 @@ pub(super) fn write(
   if let Some(on) = &pending.notifications {
     text =
       config::set_notifications(&text, on).map_err(|error| save_failure(config_path, error))?;
+  }
+  if let Some(folder) = &pending.new_terminal_folder {
+    text = config::set_new_terminal_folder(&text, folder.as_deref())
+      .map_err(|error| save_failure(config_path, error))?;
   }
   if let Some(font) = &pending.font {
     text = config::set_font(&text, font).map_err(|error| save_failure(config_path, error))?;
