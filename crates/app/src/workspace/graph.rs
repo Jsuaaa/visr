@@ -155,7 +155,7 @@ impl Workspace {
       .as_ref()
       .and_then(|(_, graph)| graph.pick(self.layout.focused()));
     let card_width = shown.as_ref().map_or(NODE_WIDTH, |(_, graph)| {
-      self.fitted_card_width(graph, &items, window)
+      self.fitted_card_width(graph, &items, window, cx)
     });
     self.graph = Some(GraphView {
       shown,
@@ -191,7 +191,7 @@ impl Workspace {
   }
 
   /// Recomputes the open graph. A folder or a session that is gone closes it.
-  pub(super) fn refresh_graph(&mut self, window: &Window) {
+  pub(super) fn refresh_graph(&mut self, window: &Window, cx: &App) {
     let Some(scope) = self
       .graph
       .as_ref()
@@ -206,7 +206,7 @@ impl Workspace {
       self.close_graph();
       return;
     };
-    let card_width = self.fitted_card_width(&fresh, &items, window);
+    let card_width = self.fitted_card_width(&fresh, &items, window, cx);
     let Some(view) = self.graph.as_mut() else {
       return;
     };
@@ -391,11 +391,19 @@ impl Workspace {
 
   /// The card width that shows every name and model in `graph` in full, between the narrowest card
   /// and `FITTED_WIDTH_MAX`.
-  fn fitted_card_width(&self, graph: &Graph, items: &[SidebarItem], window: &Window) -> f32 {
-    // The cards don't set a font, so they draw in the window's.
+  fn fitted_card_width(
+    &self,
+    graph: &Graph,
+    items: &[SidebarItem],
+    window: &Window,
+    cx: &App,
+  ) -> f32 {
     let style = window.text_style();
+    // The window's root sets the interface font, which isn't in the style outside a frame.
+    let family = crate::ui_font_family(window, cx);
     let text_width = |text: String, size: f32, weight| {
       let mut run: TextRun = style.to_run(text.len());
+      run.font.family = family.clone();
       run.font.weight = weight;
       let line = window
         .text_system()

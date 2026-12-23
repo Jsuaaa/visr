@@ -626,7 +626,7 @@ impl Workspace {
     if self.subagents() == Subagents::InGraph {
       close_left_subagents(&mut self.layout, &self.terminals);
     }
-    self.refresh_graph(window);
+    self.refresh_graph(window, cx);
     self.sync_panes(window, cx);
     self.save();
     self.note_focus(cx);

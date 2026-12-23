@@ -195,11 +195,11 @@ impl Workspace {
     if self.layout != before {
       self.changed(window, cx);
     } else if reattach {
-      self.refresh_graph(window);
+      self.refresh_graph(window, cx);
       self.sync_panes(window, cx);
       cx.notify();
     } else {
-      self.refresh_graph(window);
+      self.refresh_graph(window, cx);
       cx.notify();
     }
   }
