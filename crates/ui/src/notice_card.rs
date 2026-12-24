@@ -48,10 +48,13 @@ pub fn notice_card(
         .child(card.title),
     )
     .child(
+      // GPUI can't tell whether the line was cut, so the tooltip always has it in full.
       div()
+        .id("details")
         .truncate()
         .text_size(px(TEXT_XS))
         .text_color(colors.text_muted)
+        .tooltip(tooltip(card.details.clone(), None))
         .child(card.details),
     );
   let close = icon_button("dismiss", colors)
