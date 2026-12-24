@@ -920,9 +920,7 @@ impl Render for Settings {
       (Section::Appearance, Ok(workspace)) => self.render_appearance(workspace, colors, window, cx),
       (Section::Font, Ok(workspace)) => self.render_font(workspace, colors, window, cx),
       (Section::Keyboard, Ok(workspace)) => self.render_keys(workspace, colors, window, cx),
-      (Section::Notifications, Ok(workspace)) => {
-        self.render_notifications(workspace, colors, window, cx)
-      }
+      (Section::Notifications, Ok(workspace)) => self.render_notifications(workspace, window, cx),
       (Section::Updates, Ok(_)) => self.render_updates(colors, window, cx),
       // The main window is closing, and this one with it.
       (_, Err(_)) => Vec::new(),

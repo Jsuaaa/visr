@@ -5,18 +5,10 @@ use ui::row::setting_row;
 use ui::select::{Select, SelectOption};
 use ui::switch::Switch;
 
-use super::appearance_view::{Row, setting_note};
+use super::appearance_view::Row;
 use super::font_view::SELECT_WIDTH;
 use super::settings::Settings;
 use super::*;
-
-/// Where the system keeps its own say, which Visr can't read: a notification it blocks just
-/// doesn't show.
-const SYSTEM_NOTE: &str = if cfg!(target_os = "macos") {
-  "macOS asks once whether Visr may notify you. Change it in System Settings → Notifications."
-} else {
-  "Change how they look in Windows Settings → System → Notifications."
-};
 
 fn sound_label(sound: Sound) -> &'static str {
   match sound {
@@ -34,7 +26,6 @@ impl Settings {
   pub(super) fn render_notifications(
     &self,
     workspace: &Workspace,
-    colors: Colors,
     window: &Window,
     cx: &Context<Self>,
   ) -> Vec<Row> {
@@ -92,7 +83,6 @@ impl Settings {
         setting_row("Sound", sound),
         self.handles.notify_sound.is_focused(window),
       ),
-      Row::plain(setting_note(SYSTEM_NOTE, colors)),
     ]
   }
 
